@@ -50,35 +50,17 @@ jobs:
         run: |
           cp src/main.cpp app/hello_world/main.cpp
           cp _common/graphics.cpp _common/graphics.h _common/log.h app/hello_world/
+          sed -i '/^public:/a char *RawFB() { return frameBuffers[activeFrameBufferIdx]; }' app/hello_world/graphics.h
+          grep -n 'RawFB' app/hello_world/graphics.h
           sed -i 's/^LIBS .*/LIBS        := -lc -lkernel -lc++ -lSceVideoOut -lScePad -lSceUserService -lSceSysmodule/' app/Makefile
           grep -n '^LIBS' app/Makefile
-          ls $OO_PS4_TOOLCHAIN/lib | grep -iE 'pad|videoout|userservice|sysmodule'
-      - name: Pad API check
-        run: |
-          grep -nE 'scePadInit|scePadOpen|scePadReadState|BUTTON_CROSS|OrbisPadData;' $OO_PS4_TOOLCHAIN/include/orbis/Pad.h | head -20
-          grep -nE 'sceUserServiceInitialize|GetInitialUser' $OO_PS4_TOOLCHAIN/include/orbis/UserService.h | head
       - name: Build
         run: make -C app PROJDIR=hello_world
       - name: Pkg info
         run: |
           P=$(find app -name '*.pkg' | head -1)
           ls -l "$P"; sha256sum "$P"
-      - name: Dump API for next step
-        run: |
-          TC=$OO_PS4_TOOLCHAIN
-          {
-            echo "### samples"; ls $TC/samples
-            echo "### _common"; ls -la _common
-            for f in _common/*.h; do echo "=== $f"; cat "$f"; done
-            echo "=== hello main.cpp"; cat app/hello_world/main.cpp
-            echo "=== Makefile"; cat app/Makefile
-          } > api-dump.txt
-          wc -c api-dump.txt
       - uses: actions/upload-artifact@v4
         with:
           name: pkg
           path: app/**/*.pkg
-      - uses: actions/upload-artifact@v4
-        with:
-          name: api-dump
-          path: api-dump.txt
