@@ -1,0 +1,21 @@
+name: build-pkg
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '6.0.x' }
+      - run: sudo apt-get update && sudo apt-get install -y clang lld make curl
+      - name: OpenOrbis toolchain
+        run: |
+          mkdir -p $HOME/oo && cd $HOME/oo
+          VER=$(curl -sL https://api.github.com/repos/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/latest | grep tag_name | cut -d'"' -f4)
+          curl -sL "https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/$VER/$VER.tar.gz" | tar xz
+          echo "OO_PS4_TOOLCHAIN=$HOME/oo" >> $GITHUB_ENV
+          bash extra/setup-toolchain.sh || true
+      - name: Build
+        run: make -C app
+      - uses: actions/upload-artifact@v4
+        with: { name: pkg, path: app/*.pkg }
