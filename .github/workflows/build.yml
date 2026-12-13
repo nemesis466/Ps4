@@ -32,7 +32,7 @@ jobs:
           echo ----
           sed -n 1,80p app/Makefile
       - name: Build
-        run: make -C app
+        run: make -C app PROJDIR=hello_world
       - run: find app -name '*.pkg'
       - uses: actions/upload-artifact@v4
         with:
