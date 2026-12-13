@@ -61,6 +61,14 @@ jobs:
           xxd -l 64 $(find app -name 'eboot.bin' | head -1)
           echo "== readoelf =="
           ls $TC/bin/linux
+      - name: Inspect pkg
+        run: |
+          echo "== param.sfo =="
+          strings -n 3 $(find app -name param.sfo | head -1) || true
+          echo "== gp4 =="
+          cat app/pkg.gp4 || true
+          echo "== sce_sys =="
+          find app/sce_sys -type f | xargs ls -la
       - run: find app -name '*.pkg'
       - uses: actions/upload-artifact@v4
         with:
