@@ -75,6 +75,12 @@ static void triangleRight(Scene2D *s, int x, int y, int w, int h, Color c) {
     }
 }
 
+static bool pressed(unsigned int buttons, unsigned int mask, bool &was) {
+    bool now = (buttons & mask) != 0;
+    bool edge = now && !was;
+    was = now;
+    return edge;
+}
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     DEBUGLOG << "Start Zero HUD: init";
@@ -103,6 +109,8 @@ int main(void) {
     int counter = 0;
     bool started = false;
     bool wasDown = false;
+    bool wasCircle = false;
+    bool wasSquare = false;
     int frameID = 0;
 
     for (;;) {
@@ -110,7 +118,11 @@ int main(void) {
         memset(&d, 0, sizeof(d));
         bool isDown = false;
         if (scePadReadState(pad, &d) == 0 && (d.buttons & ORBIS_PAD_BUTTON_CROSS))
-    isDown = true;
+            isDown = true;
+        bool circle = pressed(d.buttons, ORBIS_PAD_BUTTON_CIRCLE, wasCircle);
+        bool square = pressed(d.buttons, ORBIS_PAD_BUTTON_SQUARE, wasSquare);
+        if (started && circle) counter = 0;
+        if (started && square) counter--;
 
         if (isDown && !wasDown) {
             if (!started) started = true;
