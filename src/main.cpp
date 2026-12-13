@@ -100,14 +100,23 @@ int main(void) {
     Color blue = {47, 103, 206};
     Color blueDark = {28, 66, 140};
 
+    int counter = 0;
     bool started = false;
+    bool wasDown = false;
     int frameID = 0;
 
     for (;;) {
         OrbisPadData d;
         memset(&d, 0, sizeof(d));
+        bool isDown = false;
         if (scePadReadState(pad, &d) == 0 && (d.buttons & ORBIS_PAD_BUTTON_CROSS))
-            started = true;
+    isDown = true;
+
+        if (isDown && !wasDown) {
+            if (!started) started = true;
+            else counter++;
+        }
+        wasDown = isDown;
 
         scene->FrameBufferFill(bg);
 
@@ -126,7 +135,10 @@ int main(void) {
         drawText(scene, "START", sx + triW + gap, by + (bh - 7 * sc) / 2, sc, white);
 
         drawCentered(scene, "AFTER PRESS:", cx, 685, 5, gray);
-        drawCentered(scene, started ? "0" : "-", cx, 750, 18, white);
+        char num[16];
+        if (started) snprintf(num, sizeof(num), "%d", counter);
+        else snprintf(num, sizeof(num), "-");
+        drawCentered(scene, num, cx, 750, 18, white);
         drawCentered(scene, "PRESS X", cx, 985, 5, gray);
 
         scene->SubmitFlip(frameID);
