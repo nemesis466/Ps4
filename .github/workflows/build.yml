@@ -26,6 +26,11 @@ jobs:
             cp -r /tmp/oo-src/samples/hello_world app
           fi
           ls app
+      - name: Debug
+        run: |
+          ls -R app | head -50
+          echo ----
+          sed -n 1,80p app/Makefile
       - name: Build
         run: make -C app
       - run: find app -name '*.pkg'
