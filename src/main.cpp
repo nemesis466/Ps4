@@ -1,6 +1,7 @@
 #include <sstream>
 #include <iostream>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <orbis/libkernel.h>
 #include <orbis/Pad.h>
@@ -13,8 +14,46 @@ std::stringstream debugLogStream;
 
 #define W 1920
 #define H 1080
+#define FPS 60
 
-static const char *CHARSET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:- ";
+typedef long long ll;
+static const ll MICRO = 1000000;
+
+// ---------- базовое рисование ----------
+
+static void rect(Scene2D *s, int x, int y, int w, int h, Color c) {
+    if (x < 0) { w += x; x = 0; }
+    if (y < 0) { h += y; y = 0; }
+    if (x + w > W) w = W - x;
+    if (y + h > H) h = H - y;
+    if (w <= 0 || h <= 0) return;
+    s->DrawRectangle(x, y, w, h, c);
+}
+
+static int isqrt(int n) { int r = 0; while ((r + 1) * (r + 1) <= n) r++; return r; }
+
+static void fillCircle(Scene2D *s, int cx, int cy, int r, Color c) {
+    for (int dy = -r; dy <= r; dy++) {
+        int dx = isqrt(r * r - dy * dy);
+        rect(s, cx - dx, cy + dy, 2 * dx + 1, 1, c);
+    }
+}
+
+static uint8_t mix(uint8_t a, uint8_t b, int t, int maxT) {
+    return (uint8_t)((int)a + ((int)b - (int)a) * t / maxT);
+}
+
+static Color mixC(Color a, Color b, int t, int maxT) {
+    Color c;
+    c.r = mix(a.r, b.r, t, maxT);
+    c.g = mix(a.g, b.g, t, maxT);
+    c.b = mix(a.b, b.b, t, maxT);
+    return c;
+}
+
+// ---------- шрифт 5x7 ----------
+
+static const char *CHARSET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:- +./";
 static const uint8_t FONT[][7] = {
  {0x0E,0x11,0x11,0x1F,0x11,0x11,0x11},{0x1E,0x11,0x11,0x1E,0x11,0x11,0x1E},
  {0x0E,0x11,0x10,0x10,0x10,0x11,0x0E},{0x1E,0x11,0x11,0x11,0x11,0x11,0x1E},
@@ -35,20 +74,11 @@ static const uint8_t FONT[][7] = {
  {0x06,0x08,0x10,0x1E,0x11,0x11,0x0E},{0x1F,0x01,0x02,0x04,0x08,0x08,0x08},
  {0x0E,0x11,0x11,0x0E,0x11,0x11,0x0E},{0x0E,0x11,0x11,0x0F,0x01,0x02,0x0C},
  {0x00,0x04,0x00,0x00,0x00,0x04,0x00},{0x00,0x00,0x00,0x1F,0x00,0x00,0x00},
- {0x00,0x00,0x00,0x00,0x00,0x00,0x00}
+ {0x00,0x00,0x00,0x00,0x00,0x00,0x00},
+ {0x00,0x04,0x04,0x1F,0x04,0x04,0x00},   // +
+ {0x00,0x00,0x00,0x00,0x00,0x0C,0x0C},   // .
+ {0x01,0x01,0x02,0x04,0x08,0x10,0x10}    // /
 };
-
-static int isqrt(int n) { int r = 0; while ((r + 1) * (r + 1) <= n) r++; return r; }
-
-static void roundRect(Scene2D *s, int x, int y, int w, int h, int r, Color c) {
-    for (int dy = 0; dy < h; dy++) {
-        int inset = 0, dc = 0;
-        if (dy < r) dc = r - dy;
-        else if (dy >= h - r) dc = dy - (h - r) + 1;
-        if (dc > 0) inset = r - isqrt(r * r - dc * dc);
-        s->DrawRectangle(x + inset, y + dy, w - 2 * inset, 1, c);
-    }
-}
 
 static int textW(const char *t, int sc) { return (int)strlen(t) * 6 * sc - sc; }
 
@@ -60,7 +90,7 @@ static void drawText(Scene2D *s, const char *t, int x, int y, int sc, Color col)
         for (int r = 0; r < 7; r++)
             for (int k = 0; k < 5; k++)
                 if (g[r] & (1 << (4 - k)))
-                    s->DrawRectangle(x + k * sc, y + r * sc, sc, sc, col);
+                    rect(s, x + k * sc, y + r * sc, sc, sc, col);
     }
 }
 
@@ -68,12 +98,7 @@ static void drawCentered(Scene2D *s, const char *t, int cx, int y, int sc, Color
     drawText(s, t, cx - textW(t, sc) / 2, y, sc, col);
 }
 
-static void triangleRight(Scene2D *s, int x, int y, int w, int h, Color c) {
-    for (int i = 0; i < w; i++) {
-        int ph = (w - i) * h / w;
-        s->DrawRectangle(x + i, y + (h - ph) / 2, 1, ph, c);
-    }
-}
+// ---------- ввод ----------
 
 static bool pressed(unsigned int buttons, unsigned int mask, bool &was) {
     bool now = (buttons & mask) != 0;
@@ -81,9 +106,115 @@ static bool pressed(unsigned int buttons, unsigned int mask, bool &was) {
     was = now;
     return edge;
 }
+
+// ---------- мелочи ----------
+
+struct Coin { int x, y, vx, vy, life; };
+static Coin coins[32];
+static unsigned int rngState = 12345;
+
+static int rnd(int n) {
+    rngState = rngState * 1103515245u + 12345u;
+    return (int)((rngState >> 16) % (unsigned int)n);
+}
+
+static void spawnCoin(int x, int y) {
+    for (int i = 0; i < 32; i++) {
+        if (coins[i].life <= 0) {
+            coins[i].x = x + rnd(81) - 40;
+            coins[i].y = y;
+            coins[i].vx = rnd(5) - 2;
+            coins[i].vy = -(3 + rnd(3));
+            coins[i].life = 60;
+            return;
+        }
+    }
+}
+
+static void fmtTenths(char *buf, int size, ll micro) {
+    ll t = micro / 100000;
+    snprintf(buf, size, "%lld.%lld", t / 10, t % 10);
+}
+
+// ---------- графика игры ----------
+
+static void drawKiosk(Scene2D *s, int cx, int gy, int frame) {
+    Color wood = {150, 95, 45};
+    Color woodD = {105, 65, 28};
+    Color red = {215, 50, 50};
+    Color white = {250, 250, 250};
+    Color yellow = {250, 220, 50};
+    Color light = {255, 245, 150};
+    Color leaf = {70, 160, 60};
+    Color glass = {205, 232, 246};
+    Color straw = {230, 60, 90};
+
+    rect(s, cx - 160, gy - 250, 12, 250, woodD);
+    rect(s, cx + 148, gy - 250, 12, 250, woodD);
+    rect(s, cx - 170, gy - 120, 340, 120, wood);
+    rect(s, cx - 176, gy - 134, 352, 16, woodD);
+    for (int i = 1; i < 4; i++) rect(s, cx - 170 + i * 85, gy - 104, 4, 104, woodD);
+
+    for (int i = 0; i < 8; i++) {
+        Color c = (i % 2 == 0) ? red : white;
+        int x = cx - 176 + i * 44;
+        rect(s, x, gy - 262, 44, 48, c);
+        fillCircle(s, x + 22, gy - 214, 22, c);
+    }
+
+    rect(s, cx - 100, gy - 290, 8, 30, woodD);
+    rect(s, cx + 92, gy - 290, 8, 30, woodD);
+    rect(s, cx - 130, gy - 346, 260, 60, woodD);
+    rect(s, cx - 124, gy - 340, 248, 48, yellow);
+    drawCentered(s, "LIMONADE", cx, gy - 330, 4, woodD);
+
+    int bob = abs((frame % 60) - 30) / 6;
+    fillCircle(s, cx - 90, gy - 160 - bob, 24, yellow);
+    fillCircle(s, cx - 98, gy - 168 - bob, 7, light);
+    rect(s, cx - 90, gy - 190 - bob, 18, 8, leaf);
+
+    rect(s, cx + 40, gy - 196, 46, 64, glass);
+    rect(s, cx + 45, gy - 172, 36, 36, yellow);
+    rect(s, cx + 70, gy - 226, 5, 34, straw);
+}
+
+static void drawLot(Scene2D *s, int cx, int gy, int frame) {
+    Color post = {245, 245, 245};
+    Color rope = {255, 200, 60};
+    Color navy = {40, 50, 90};
+    rect(s, cx - 200, gy - 90, 10, 90, post);
+    rect(s, cx + 190, gy - 90, 10, 90, post);
+    for (int i = 0; i < 9; i++) rect(s, cx - 190 + i * 44, gy - 60, 28, 6, rope);
+    drawCentered(s, "EMPTY LOT", cx, gy - 190, 6, navy);
+    if ((frame / 30) % 2 == 0) drawCentered(s, "BUY A KIOSK", cx, gy - 130, 4, navy);
+}
+
+static void drawButton(Scene2D *s, int x, int y, int w, int h, Color col, Color tcol,
+                       const char *l1, const char *l2, const char *l3, int flash, int denied) {
+    Color white = {255, 255, 255};
+    Color black = {0, 0, 0};
+    Color red = {200, 40, 40};
+    col = mixC(col, white, flash, 24);
+    if (denied > 0) col = mixC(col, red, denied, 24);
+    int inset = flash;
+    int shake = 0;
+    if (denied > 0) shake = (denied % 4 < 2) ? 8 : -8;
+    x += inset + shake;
+    y += inset;
+    w -= 2 * inset;
+    h -= 2 * inset;
+    rect(s, x, y, w, h, col);
+    rect(s, x, y, w, 8, mixC(col, white, 1, 4));
+    rect(s, x, y + h - 8, w, 8, mixC(col, black, 1, 4));
+    int cx = x + w / 2;
+    drawCentered(s, l1, cx, y + 28, 6, tcol);
+    drawCentered(s, l2, cx, y + 98, 5, tcol);
+    drawCentered(s, l3, cx, y + 160, 4, tcol);
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
-    DEBUGLOG << "Start Zero HUD: init";
+    DEBUGLOG << "Lemonade: init";
 
     OrbisUserServiceInitializeParams up;
     up.priority = ORBIS_KERNEL_PRIO_FIFO_LOWEST;
@@ -99,59 +230,225 @@ int main(void) {
         for (;;) {}
     }
 
-    Color bg = {10, 10, 12};
-    Color card = {28, 28, 30};
+    // цвета
+    Color bg = {20, 20, 40};
+    Color btn = {40, 160, 80};
+    Color dark = {20, 90, 45};
     Color white = {255, 255, 255};
-    Color gray = {140, 140, 146};
-    Color blue = {47, 103, 206};
-    Color blueDark = {28, 66, 140};
+    Color sky = {150, 205, 240};
+    Color gold = {255, 200, 40};
+    Color goldD = {230, 160, 20};
+    Color hudBox = {22, 26, 50};
+    Color panel = {25, 28, 52};
+    Color grass = {110, 185, 85};
+    Color hill = {95, 165, 75};
+    Color road = {205, 185, 135};
+    Color grayTxt = {170, 170, 182};
+    Color cGreen = {40, 160, 80};
+    Color cGreenDull = {60, 85, 70};
+    Color cTeal = {30, 100, 110};
+    Color cOrange = {230, 140, 30};
+    Color cOrangeDull = {90, 75, 60};
+    Color sunGlow = {255, 240, 170};
+    Color sun = {255, 220, 60};
 
-    int counter = 0;
+    // состояние игры
+    const int KIOSK_COST = 50;
+    const int MAX_LEVEL = 50;
+    ll credits = 50 * MICRO;
+    ll incomeM = 3 * MICRO;
+    ll upCost = 100;
+    int level = 0;
+    bool owned = false;
+    int tick = 0;
+    int appear = 0;
+    int flashL = 0, flashR = 0, deniedL = 0, deniedR = 0;
+    char popTxt[24] = "";
+    int popX = 0, popY = 0, popLife = 0;
+
+    // состояние старт-экрана и ввода
     bool started = false;
-    bool wasDown = false;
-    bool wasCircle = false;
-    bool wasSquare = false;
+    int pressT = 0;
+    bool wasCross = false, wasCircle = false, wasSquare = false;
     int frameID = 0;
 
     for (;;) {
+        // ----- ввод -----
         OrbisPadData d;
         memset(&d, 0, sizeof(d));
-        bool isDown = false;
-        if (scePadReadState(pad, &d) == 0 && (d.buttons & ORBIS_PAD_BUTTON_CROSS))
-            isDown = true;
-        bool circle = pressed(d.buttons, ORBIS_PAD_BUTTON_CIRCLE, wasCircle);
-        bool square = pressed(d.buttons, ORBIS_PAD_BUTTON_SQUARE, wasSquare);
-        if (started && circle) counter = 0;
-        if (started && square) counter--;
+        unsigned int btns = 0;
+        if (scePadReadState(pad, &d) == 0) btns = d.buttons;
+        bool btnCross = pressed(btns, ORBIS_PAD_BUTTON_CROSS, wasCross);
+        bool btnCircle = pressed(btns, ORBIS_PAD_BUTTON_CIRCLE, wasCircle);
+        bool btnSquare = pressed(btns, ORBIS_PAD_BUTTON_SQUARE, wasSquare);
 
-        if (isDown && !wasDown) {
-            if (!started) started = true;
-            else counter++;
+        // ----- логика -----
+        if (!started) {
+            if (btnCross && pressT == 0) pressT = 20;
+            if (pressT > 0) {
+                pressT--;
+                if (pressT == 0) started = true;
+            }
+        } else {
+            if (owned) {
+                credits += incomeM / FPS;
+                tick++;
+                if (tick >= FPS) {
+                    tick = 0;
+                    int n = 2 + level;
+                    if (n > 8) n = 8;
+                    for (int i = 0; i < n; i++) spawnCoin(960, 440);
+                    char tmp[16];
+                    fmtTenths(tmp, sizeof(tmp), incomeM);
+                    snprintf(popTxt, sizeof(popTxt), "+%s", tmp);
+                    popX = 1290;
+                    popY = 500;
+                    popLife = 60;
+                }
+            }
+
+            if (btnSquare) {
+                if (owned) {
+                    // уже куплено
+                } else if (credits >= KIOSK_COST * MICRO) {
+                    credits -= KIOSK_COST * MICRO;
+                    owned = true;
+                    flashL = 12;
+                    appear = 30;
+                } else {
+                    deniedL = 12;
+                }
+            }
+
+            if (btnCircle) {
+                if (!owned || level >= MAX_LEVEL || credits < upCost * MICRO) {
+                    deniedR = 12;
+                } else {
+                    credits -= upCost * MICRO;
+                    incomeM = incomeM * 125 / 100;
+                    upCost = upCost * 135 / 100;
+                    level++;
+                    flashR = 12;
+                }
+            }
+
+            if (flashL > 0) flashL--;
+            if (flashR > 0) flashR--;
+            if (deniedL > 0) deniedL--;
+            if (deniedR > 0) deniedR--;
+            if (appear > 0) appear--;
         }
-        wasDown = isDown;
 
-        scene->FrameBufferFill(bg);
+        // ----- рисование -----
+        if (!started) {
+            scene->FrameBufferFill(bg);
+            int t = (pressT > 0) ? 20 - pressT : 0;
+            int depth = (t < 10) ? t : 20 - t;
+            Color col = mixC(btn, dark, depth, 10);
+            int bw = 600 - depth * 6;
+            int bh = 200 - depth * 6;
+            int cy = 500;
+            rect(scene, W / 2 - bw / 2, cy - bh / 2, bw, bh, col);
+            int sc = 14;
+            drawCentered(scene, "START", W / 2, cy - 7 * sc / 2, sc, white);
+            drawCentered(scene, "PRESS X", W / 2, 660, 6, white);
+        } else {
+            const int gy = 640;
+            scene->FrameBufferFill(sky);
 
-        int cardX = 360, cardY = 140, cardW = 1200, cardH = 800, cx = W / 2;
-        roundRect(scene, cardX, cardY, cardW, cardH, 40, card);
+            // солнце и облака
+            int glow = 96 + abs((frameID % 80) - 40) / 5;
+            fillCircle(scene, 600, 170, glow, sunGlow);
+            fillCircle(scene, 600, 170, 70, sun);
+            int cloudY[3] = {120, 230, 90};
+            for (int i = 0; i < 3; i++) {
+                int cx0 = (frameID / 2 + i * 650) % (W + 400) - 200;
+                fillCircle(scene, cx0, cloudY[i], 34, white);
+                fillCircle(scene, cx0 + 40, cloudY[i] - 14, 44, white);
+                fillCircle(scene, cx0 + 86, cloudY[i], 34, white);
+            }
 
-        drawCentered(scene, "MY PS4 APP", cx, 210, 12, white);
-        drawCentered(scene, "HOME BREW APPLICATION", cx, 330, 5, gray);
+            // холмы, земля, дорожка
+            fillCircle(scene, 260, gy, 120, hill);
+            fillCircle(scene, 1620, gy, 160, hill);
+            rect(scene, 0, gy, W, 140, grass);
+            rect(scene, 0, gy + 80, W, 40, road);
 
-        int bx = cardX + 60, by = 425, bw = cardW - 120, bh = 190;
-        roundRect(scene, bx, by, bw, bh, 28, started ? blueDark : blue);
-        int sc = 12, triW = 70, triH = 84, gap = 40;
-        int total = triW + gap + textW("START", sc);
-        int sx = cx - total / 2;
-        triangleRight(scene, sx, by + (bh - triH) / 2, triW, triH, white);
-        drawText(scene, "START", sx + triW + gap, by + (bh - 7 * sc) / 2, sc, white);
+            // киоск или пустой участок
+            if (owned) drawKiosk(scene, 960, gy + appear * appear / 3, frameID);
+            else drawLot(scene, 960, gy, frameID);
 
-        drawCentered(scene, "AFTER PRESS:", cx, 685, 5, gray);
-        char num[16];
-        if (started) snprintf(num, sizeof(num), "%d", counter);
-        else snprintf(num, sizeof(num), "-");
-        drawCentered(scene, num, cx, 750, 18, white);
-        drawCentered(scene, "PRESS X", cx, 985, 5, gray);
+            // монетки
+            for (int i = 0; i < 32; i++) {
+                if (coins[i].life <= 0) continue;
+                coins[i].x += coins[i].vx;
+                coins[i].y += coins[i].vy;
+                coins[i].life--;
+                int t = (coins[i].life < 20) ? 20 - coins[i].life : 0;
+                fillCircle(scene, coins[i].x, coins[i].y, 14, mixC(gold, sky, t, 20));
+                fillCircle(scene, coins[i].x, coins[i].y, 9, mixC(goldD, sky, t, 20));
+            }
+
+            // всплывающий текст дохода
+            if (popLife > 0) {
+                int t = (popLife < 20) ? 20 - popLife : 0;
+                drawCentered(scene, popTxt, popX, popY - (60 - popLife), 6, mixC(white, sky, t, 20));
+                popLife--;
+            }
+
+            // нижняя панель с кнопками
+            rect(scene, 0, 780, W, 300, panel);
+            rect(scene, 0, 780, W, 6, mixC(panel, white, 1, 4));
+
+            // кнопка 1: Limonade Ciosc
+            Color lcol, ltxt;
+            char l2buf[40];
+            if (owned) {
+                lcol = cTeal;
+                ltxt = white;
+                snprintf(l2buf, sizeof(l2buf), "OWNED");
+            } else {
+                bool can = credits >= KIOSK_COST * MICRO;
+                lcol = can ? cGreen : cGreenDull;
+                ltxt = can ? white : grayTxt;
+                snprintf(l2buf, sizeof(l2buf), "COST %d", KIOSK_COST);
+            }
+            drawButton(scene, 120, 810, 810, 230, lcol, ltxt,
+                       "LIMONADE CIOSC", l2buf, "SQUARE", flashL, deniedL);
+
+            // кнопка 2: улучшение
+            Color rcol, rtxt;
+            char r2buf[48];
+            bool upOk = owned && level < MAX_LEVEL && credits >= upCost * MICRO;
+            rcol = upOk ? cOrange : cOrangeDull;
+            rtxt = upOk ? white : grayTxt;
+            if (!owned) snprintf(r2buf, sizeof(r2buf), "BUY KIOSK FIRST");
+            else if (level >= MAX_LEVEL) snprintf(r2buf, sizeof(r2buf), "MAX LEVEL");
+            else snprintf(r2buf, sizeof(r2buf), "COST %lld  LVL %d", upCost, level);
+            drawButton(scene, 990, 810, 810, 230, rcol, rtxt,
+                       "UPGRADE X1.25", r2buf, "CIRCLE", flashR, deniedR);
+
+            // HUD: кредиты справа сверху
+            char cbuf[32];
+            snprintf(cbuf, sizeof(cbuf), "%lld", credits / MICRO);
+            int cw = textW(cbuf, 7);
+            int boxW = 110 + cw + 40;
+            int boxX = W - 30 - boxW;
+            rect(scene, boxX, 20, boxW, 110, hudBox);
+            fillCircle(scene, boxX + 55, 75, 30, gold);
+            fillCircle(scene, boxX + 55, 75, 20, goldD);
+            drawText(scene, "CREDITS", boxX + 110, 28, 3, grayTxt);
+            drawText(scene, cbuf, boxX + 110, 62, 7, white);
+
+            // HUD: доход слева сверху
+            char itmp[16];
+            char ibuf[40];
+            fmtTenths(itmp, sizeof(itmp), owned ? incomeM : 0);
+            snprintf(ibuf, sizeof(ibuf), "INCOME %s/SEC", itmp);
+            int iw = textW(ibuf, 4);
+            rect(scene, 30, 20, iw + 60, 70, hudBox);
+            drawText(scene, ibuf, 60, 41, 4, white);
+        }
 
         scene->SubmitFlip(frameID);
         scene->FrameWait(frameID);
