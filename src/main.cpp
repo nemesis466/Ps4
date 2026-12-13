@@ -14,42 +14,70 @@ std::stringstream debugLogStream;
 #define W 1920
 #define H 1080
 
-static const uint8_t G_S[7] = {0x0F,0x10,0x10,0x0E,0x01,0x01,0x1E};
-static const uint8_t G_T[7] = {0x1F,0x04,0x04,0x04,0x04,0x04,0x04};
-static const uint8_t G_A[7] = {0x0E,0x11,0x11,0x1F,0x11,0x11,0x11};
-static const uint8_t G_R[7] = {0x1E,0x11,0x11,0x1E,0x14,0x12,0x11};
-static const uint8_t G_0[7] = {0x0E,0x11,0x13,0x15,0x19,0x11,0x0E};
-static const uint8_t G_P[7] = {0x1E,0x11,0x11,0x1E,0x10,0x10,0x10};
-static const uint8_t G_E[7] = {0x1F,0x10,0x10,0x1E,0x10,0x10,0x1F};
-static const uint8_t G_X[7] = {0x11,0x11,0x0A,0x04,0x0A,0x11,0x11};
+static const char *CHARSET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:- ";
+static const uint8_t FONT[][7] = {
+ {0x0E,0x11,0x11,0x1F,0x11,0x11,0x11},{0x1E,0x11,0x11,0x1E,0x11,0x11,0x1E},
+ {0x0E,0x11,0x10,0x10,0x10,0x11,0x0E},{0x1E,0x11,0x11,0x11,0x11,0x11,0x1E},
+ {0x1F,0x10,0x10,0x1E,0x10,0x10,0x1F},{0x1F,0x10,0x10,0x1E,0x10,0x10,0x10},
+ {0x0E,0x11,0x10,0x17,0x11,0x11,0x0F},{0x11,0x11,0x11,0x1F,0x11,0x11,0x11},
+ {0x0E,0x04,0x04,0x04,0x04,0x04,0x0E},{0x07,0x02,0x02,0x02,0x02,0x12,0x0C},
+ {0x11,0x12,0x14,0x18,0x14,0x12,0x11},{0x10,0x10,0x10,0x10,0x10,0x10,0x1F},
+ {0x11,0x1B,0x15,0x15,0x11,0x11,0x11},{0x11,0x11,0x19,0x15,0x13,0x11,0x11},
+ {0x0E,0x11,0x11,0x11,0x11,0x11,0x0E},{0x1E,0x11,0x11,0x1E,0x10,0x10,0x10},
+ {0x0E,0x11,0x11,0x11,0x15,0x12,0x0D},{0x1E,0x11,0x11,0x1E,0x14,0x12,0x11},
+ {0x0F,0x10,0x10,0x0E,0x01,0x01,0x1E},{0x1F,0x04,0x04,0x04,0x04,0x04,0x04},
+ {0x11,0x11,0x11,0x11,0x11,0x11,0x0E},{0x11,0x11,0x11,0x11,0x11,0x0A,0x04},
+ {0x11,0x11,0x11,0x15,0x15,0x15,0x0A},{0x11,0x11,0x0A,0x04,0x0A,0x11,0x11},
+ {0x11,0x11,0x0A,0x04,0x04,0x04,0x04},{0x1F,0x01,0x02,0x04,0x08,0x10,0x1F},
+ {0x0E,0x11,0x13,0x15,0x19,0x11,0x0E},{0x04,0x0C,0x04,0x04,0x04,0x04,0x0E},
+ {0x0E,0x11,0x01,0x02,0x04,0x08,0x1F},{0x1F,0x02,0x04,0x02,0x01,0x11,0x0E},
+ {0x02,0x06,0x0A,0x12,0x1F,0x02,0x02},{0x1F,0x10,0x1E,0x01,0x01,0x11,0x0E},
+ {0x06,0x08,0x10,0x1E,0x11,0x11,0x0E},{0x1F,0x01,0x02,0x04,0x08,0x08,0x08},
+ {0x0E,0x11,0x11,0x0E,0x11,0x11,0x0E},{0x0E,0x11,0x11,0x0F,0x01,0x02,0x0C},
+ {0x00,0x04,0x00,0x00,0x00,0x04,0x00},{0x00,0x00,0x00,0x1F,0x00,0x00,0x00},
+ {0x00,0x00,0x00,0x00,0x00,0x00,0x00}
+};
 
-static const uint8_t *glyph(char c) {
-    switch (c) {
-        case 'S': return G_S; case 'T': return G_T; case 'A': return G_A;
-        case 'R': return G_R; case '0': return G_0; case 'P': return G_P;
-        case 'E': return G_E; case 'X': return G_X;
+static int isqrt(int n) { int r = 0; while ((r + 1) * (r + 1) <= n) r++; return r; }
+
+static void roundRect(Scene2D *s, int x, int y, int w, int h, int r, Color c) {
+    for (int dy = 0; dy < h; dy++) {
+        int inset = 0, dc = 0;
+        if (dy < r) dc = r - dy;
+        else if (dy >= h - r) dc = dy - (h - r) + 1;
+        if (dc > 0) inset = r - isqrt(r * r - dc * dc);
+        s->DrawRectangle(x + inset, y + dy, w - 2 * inset, 1, c);
     }
-    return NULL;
 }
 
-static void drawChar(Scene2D *s, char c, int x, int y, int sc, Color col) {
-    const uint8_t *g = glyph(c);
-    if (!g) return;
-    for (int r = 0; r < 7; r++)
-        for (int k = 0; k < 5; k++)
-            if (g[r] & (1 << (4 - k)))
-                s->DrawRectangle(x + k * sc, y + r * sc, sc, sc, col);
-}
-
-static int textWidth(const char *t, int sc) { return (int)strlen(t) * 6 * sc - sc; }
+static int textW(const char *t, int sc) { return (int)strlen(t) * 6 * sc - sc; }
 
 static void drawText(Scene2D *s, const char *t, int x, int y, int sc, Color col) {
-    for (; *t; ++t) { drawChar(s, *t, x, y, sc, col); x += 6 * sc; }
+    for (; *t; ++t, x += 6 * sc) {
+        const char *p = strchr(CHARSET, *t);
+        if (!p) continue;
+        const uint8_t *g = FONT[p - CHARSET];
+        for (int r = 0; r < 7; r++)
+            for (int k = 0; k < 5; k++)
+                if (g[r] & (1 << (4 - k)))
+                    s->DrawRectangle(x + k * sc, y + r * sc, sc, sc, col);
+    }
+}
+
+static void drawCentered(Scene2D *s, const char *t, int cx, int y, int sc, Color col) {
+    drawText(s, t, cx - textW(t, sc) / 2, y, sc, col);
+}
+
+static void triangleRight(Scene2D *s, int x, int y, int w, int h, Color c) {
+    for (int i = 0; i < w; i++) {
+        int ph = (w - i) * h / w;
+        s->DrawRectangle(x + i, y + (h - ph) / 2, 1, ph, c);
+    }
 }
 
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
-    DEBUGLOG << "Start Zero: init";
+    DEBUGLOG << "Start Zero HUD: init";
 
     OrbisUserServiceInitializeParams up;
     up.priority = ORBIS_KERNEL_PRIO_FIFO_LOWEST;
@@ -58,7 +86,6 @@ int main(void) {
     sceUserServiceGetInitialUser(&userId);
     scePadInit();
     int pad = scePadOpen(userId, 0, 0, NULL);
-    DEBUGLOG << "pad handle " << pad;
 
     Scene2D *scene = new Scene2D(W, H, 4);
     if (!scene->Init(0xC000000, 2)) {
@@ -66,9 +93,13 @@ int main(void) {
         for (;;) {}
     }
 
-    Color bg = {20, 20, 40};
-    Color btn = {40, 160, 80};
+    Color bg = {10, 10, 12};
+    Color card = {28, 28, 30};
     Color white = {255, 255, 255};
+    Color gray = {140, 140, 146};
+    Color blue = {47, 103, 206};
+    Color blueDark = {28, 66, 140};
+
     bool started = false;
     int frameID = 0;
 
@@ -79,16 +110,25 @@ int main(void) {
             started = true;
 
         scene->FrameBufferFill(bg);
-        if (!started) {
-            int bw = 600, bh = 200, bx = (W - bw) / 2, by = 400;
-            scene->DrawRectangle(bx, by, bw, bh, btn);
-            int sc = 14;
-            drawText(scene, "START", bx + (bw - textWidth("START", sc)) / 2, by + (bh - 7 * sc) / 2, sc, white);
-            drawText(scene, "PRESS X", (W - textWidth("PRESS X", 6)) / 2, by + bh + 60, 6, white);
-        } else {
-            int sc = 40;
-            drawText(scene, "0", (W - textWidth("0", sc)) / 2, (H - 7 * sc) / 2, sc, white);
-        }
+
+        int cardX = 360, cardY = 140, cardW = 1200, cardH = 800, cx = W / 2;
+        roundRect(scene, cardX, cardY, cardW, cardH, 40, card);
+
+        drawCentered(scene, "MY PS4 APP", cx, 210, 12, white);
+        drawCentered(scene, "HOME BREW APPLICATION", cx, 330, 5, gray);
+
+        int bx = cardX + 60, by = 425, bw = cardW - 120, bh = 190;
+        roundRect(scene, bx, by, bw, bh, 28, started ? blueDark : blue);
+        int sc = 12, triW = 70, triH = 84, gap = 40;
+        int total = triW + gap + textW("START", sc);
+        int sx = cx - total / 2;
+        triangleRight(scene, sx, by + (bh - triH) / 2, triW, triH, white);
+        drawText(scene, "START", sx + triW + gap, by + (bh - 7 * sc) / 2, sc, white);
+
+        drawCentered(scene, "AFTER PRESS:", cx, 685, 5, gray);
+        drawCentered(scene, started ? "0" : "-", cx, 750, 18, white);
+        drawCentered(scene, "PRESS X", cx, 985, 5, gray);
+
         scene->SubmitFlip(frameID);
         scene->FrameWait(frameID);
         scene->FrameBufferSwap();
