@@ -11,10 +11,15 @@ jobs:
       - name: OpenOrbis toolchain
         run: |
           mkdir -p $HOME/oo && cd $HOME/oo
-          VER=$(curl -sL https://api.github.com/repos/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/latest | grep tag_name | cut -d'"' -f4)
-          curl -sL "https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/$VER/$VER.tar.gz" | tar xz
+          curl -sL https://api.github.com/repos/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/latest -o rel.json
+          grep browser_download_url rel.json
+          URL=$(grep browser_download_url rel.json | cut -d'"' -f4 | grep -viE 'win|mac|\.exe|\.pkg' | head -1)
+          echo "Using $URL"
+          curl -fsL "$URL" -o tc.bin
+          file tc.bin
+          tar xf tc.bin || unzip -q tc.bin
+          ls
           echo "OO_PS4_TOOLCHAIN=$HOME/oo" >> $GITHUB_ENV
-          bash extra/setup-toolchain.sh || true
       - name: Build
         run: make -C app
       - uses: actions/upload-artifact@v4
