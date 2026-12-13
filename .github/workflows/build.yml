@@ -48,6 +48,19 @@ jobs:
           grep -nE '^(TITLE|TITLE_ID|CONTENT_ID)' app/Makefile
       - name: Build
         run: make -C app PROJDIR=hello_world
+      - name: Inspect eboot
+        run: |
+          TC=$OO_PS4_TOOLCHAIN
+          echo "== create-fself usage =="
+          $TC/bin/linux/create-fself 2>&1 | head -40 || true
+          echo "== Makefile fself line =="
+          grep -n -B1 -A2 'create-fself' app/Makefile
+          echo "== files =="
+          find app -name 'eboot.bin' -o -name '*.oelf' -o -name '*.elf' | xargs ls -la
+          echo "== header =="
+          xxd -l 64 $(find app -name 'eboot.bin' | head -1)
+          echo "== readoelf =="
+          ls $TC/bin/linux
       - run: find app -name '*.pkg'
       - uses: actions/upload-artifact@v4
         with:
