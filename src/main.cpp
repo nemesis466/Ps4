@@ -557,10 +557,15 @@ int main(void) {
             rect(scene, 30, 20, iw + 60, 70, hudBox);
             drawText(scene, ibuf, 60, 41, 4, white);
 
+<<<<<<< main
             // подсказка: значок треугольника и +5 CREDITS
             int gx = W / 2 - 120;
             drawPadButton(scene, 1, gx + 24, 56, 24, 2);
             drawText(scene, "+5 CREDITS", gx + 62, 46, 3, hudBox);
+=======
+            // подсказка по Triangle
+            drawCentered(scene, "TRIANGLE: +5 CREDITS", W / 2, 35, 3, hudBox);
+>>>>>>> origin/main
         }
 
         scene->SubmitFlip(frameID);
