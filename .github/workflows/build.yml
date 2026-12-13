@@ -46,6 +46,17 @@ jobs:
           NEW_LABEL="ANTROPHICAPI0001"
           sed -i "s/^TITLE .*/TITLE       := $NEW_TITLE/; s/^TITLE_ID .*/TITLE_ID    := $NEW_ID/; s/^CONTENT_ID .*/CONTENT_ID  := IV0000-${NEW_ID}_00-${NEW_LABEL}/" app/Makefile
           grep -nE '^(TITLE|TITLE_ID|CONTENT_ID)' app/Makefile
+      - name: Our app
+        run: |
+          cp src/main.cpp app/hello_world/main.cpp
+          cp _common/graphics.cpp _common/graphics.h _common/log.h app/hello_world/
+          sed -i 's/^LIBS .*/LIBS        := -lc -lkernel -lc++ -lSceVideoOut -lScePad -lSceUserService -lSceSysmodule/' app/Makefile
+          grep -n '^LIBS' app/Makefile
+          ls $OO_PS4_TOOLCHAIN/lib | grep -iE 'pad|videoout|userservice|sysmodule'
+      - name: Pad API check
+        run: |
+          grep -nE 'scePadInit|scePadOpen|scePadReadState|BUTTON_CROSS|OrbisPadData;' $OO_PS4_TOOLCHAIN/include/orbis/Pad.h | head -20
+          grep -nE 'sceUserServiceInitialize|GetInitialUser' $OO_PS4_TOOLCHAIN/include/orbis/UserService.h | head
       - name: Build
         run: make -C app PROJDIR=hello_world
       - name: Pkg info
