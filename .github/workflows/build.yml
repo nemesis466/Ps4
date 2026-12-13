@@ -61,12 +61,8 @@ jobs:
           sed -i '/^public:/a char *RawFB() { return frameBuffers[activeFrameBufferIdx]; }' app/hello_world/graphics.h
           grep -n 'RawFB' app/hello_world/graphics.h
           sed -i 's/^LIBS .*/LIBS        := -lc -lkernel -lc++ -lSceVideoOut -lScePad -lSceUserService -lSceSysmodule/' app/Makefile
-<<<<<<< main
           sed -i 's/^#EXTRAFLAGS.*/EXTRAFLAGS  := -O2/' app/Makefile
           grep -nE '^(LIBS|EXTRAFLAGS)' app/Makefile
-=======
-          grep -n '^LIBS' app/Makefile
->>>>>>> origin/main
       - name: Build
         run: make -C app PROJDIR=hello_world
       - name: Pkg info
@@ -76,8 +72,4 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: pkg
-<<<<<<< main
           path: app/**/*.pkg
-=======
-          path: app/**/*.pkg
->>>>>>> origin/main
