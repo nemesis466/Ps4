@@ -32,6 +32,13 @@ jobs:
           ls -R app | head -50
           echo ----
           sed -n 1,80p app/Makefile
+      - name: right.sprx
+        run: |
+          mkdir -p app/sce_sys/about
+          F=$(find $HOME/oo /tmp/oo-src -name right.sprx 2>/dev/null | head -1)
+          echo "found: $F"
+          if [ -n "$F" ]; then cp "$F" app/sce_sys/about/right.sprx; fi
+          ls -la app/sce_sys/about
       - name: Build
         run: make -C app PROJDIR=hello_world
       - run: find app -name '*.pkg'
