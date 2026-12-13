@@ -14,20 +14,30 @@ std::stringstream debugLogStream;
 
 #define W 1920
 #define H 1080
-#define FPS 60
 
 typedef long long ll;
 static const ll MICRO = 1000000;
 
-// ---------- базовое рисование ----------
+// ---------- быстрое рисование прямо в память кадра ----------
+
+static uint32_t *g_fb = NULL;
+
+static inline uint32_t pack(Color c) {
+    return 0xFF000000u | ((uint32_t)c.r << 16) | ((uint32_t)c.g << 8) | (uint32_t)c.b;
+}
 
 static void rect(Scene2D *s, int x, int y, int w, int h, Color c) {
+    (void)s;
     if (x < 0) { w += x; x = 0; }
     if (y < 0) { h += y; y = 0; }
     if (x + w > W) w = W - x;
     if (y + h > H) h = H - y;
     if (w <= 0 || h <= 0) return;
-    s->DrawRectangle(x, y, w, h, c);
+    uint32_t px = pack(c);
+    for (int j = y; j < y + h; j++) {
+        uint32_t *row = g_fb + (size_t)j * W + x;
+        for (int i = 0; i < w; i++) row[i] = px;
+    }
 }
 
 static int isqrt(int n) { int r = 0; while ((r + 1) * (r + 1) <= n) r++; return r; }
@@ -96,6 +106,73 @@ static void drawText(Scene2D *s, const char *t, int x, int y, int sc, Color col)
 
 static void drawCentered(Scene2D *s, const char *t, int cx, int y, int sc, Color col) {
     drawText(s, t, cx - textW(t, sc) / 2, y, sc, col);
+}
+
+// ---------- пиксельные значки кнопок геймпада (11x11) ----------
+
+static const char *const GL_TRIANGLE[11] = {
+    "...........",
+    ".....#.....",
+    ".....#.....",
+    "....#.#....",
+    "....#.#....",
+    "...#...#...",
+    "...#...#...",
+    "..#.....#..",
+    "..#.....#..",
+    ".#########.",
+    "..........."
+};
+
+static const char *const GL_CIRCLE[11] = {
+    "...#####...",
+    ".##.....##.",
+    ".#.......#.",
+    "#.........#",
+    "#.........#",
+    "#.........#",
+    "#.........#",
+    "#.........#",
+    ".#.......#.",
+    ".##.....##.",
+    "...#####..."
+};
+
+static const char *const GL_SQUARE[11] = {
+    "...........",
+    ".#########.",
+    ".#.......#.",
+    ".#.......#.",
+    ".#.......#.",
+    ".#.......#.",
+    ".#.......#.",
+    ".#.......#.",
+    ".#.......#.",
+    ".#########.",
+    "..........."
+};
+
+static void drawGlyph(Scene2D *s, const char *const *rows, int cx, int cy, int sc, Color col) {
+    int x0 = cx - 11 * sc / 2;
+    int y0 = cy - 11 * sc / 2;
+    for (int r = 0; r < 11; r++)
+        for (int c = 0; c < 11; c++)
+            if (rows[r][c] == '#')
+                rect(s, x0 + c * sc, y0 + r * sc, sc, sc, col);
+}
+
+// kind: 1 = треугольник, 2 = круг, 3 = квадрат
+static void drawPadButton(Scene2D *s, int kind, int cx, int cy, int r, int sc) {
+    Color ring = {120, 126, 150};
+    Color disc = {34, 38, 58};
+    Color green = {60, 210, 150};
+    Color red = {235, 75, 85};
+    Color pink = {225, 130, 190};
+    fillCircle(s, cx, cy, r, ring);
+    fillCircle(s, cx, cy, r - 3, disc);
+    if (kind == 1) drawGlyph(s, GL_TRIANGLE, cx, cy, sc, green);
+    else if (kind == 2) drawGlyph(s, GL_CIRCLE, cx, cy, sc, red);
+    else if (kind == 3) drawGlyph(s, GL_SQUARE, cx, cy, sc, pink);
 }
 
 // ---------- ввод ----------
@@ -189,8 +266,9 @@ static void drawLot(Scene2D *s, int cx, int gy, int frame) {
     if ((frame / 30) % 2 == 0) drawCentered(s, "BUY A KIOSK", cx, gy - 130, 4, navy);
 }
 
+// pad: 1 = треугольник, 2 = круг, 3 = квадрат
 static void drawButton(Scene2D *s, int x, int y, int w, int h, Color col, Color tcol,
-                       const char *l1, const char *l2, const char *l3, int flash, int denied) {
+                       const char *l1, const char *l2, int pad, int flash, int denied) {
     Color white = {255, 255, 255};
     Color black = {0, 0, 0};
     Color red = {200, 40, 40};
@@ -209,7 +287,7 @@ static void drawButton(Scene2D *s, int x, int y, int w, int h, Color col, Color 
     int cx = x + w / 2;
     drawCentered(s, l1, cx, y + 28, 6, tcol);
     drawCentered(s, l2, cx, y + 98, 5, tcol);
-    drawCentered(s, l3, cx, y + 160, 4, tcol);
+    drawPadButton(s, pad, cx, y + 178, 36, 4);
 }
 
 int main(void) {
@@ -255,24 +333,37 @@ int main(void) {
     // состояние игры
     const int KIOSK_COST = 50;
     const int MAX_LEVEL = 50;
+    const ll BONUS = 5;
     ll credits = 50 * MICRO;
     ll incomeM = 3 * MICRO;
     ll upCost = 100;
     int level = 0;
     bool owned = false;
-    int tick = 0;
+    ll tickUs = 0;
     int appear = 0;
     int flashL = 0, flashR = 0, deniedL = 0, deniedR = 0;
+    int hudFlash = 0;
     char popTxt[24] = "";
     int popX = 0, popY = 0, popLife = 0;
+    int pop2Life = 0;
 
     // состояние старт-экрана и ввода
     bool started = false;
     int pressT = 0;
-    bool wasCross = false, wasCircle = false, wasSquare = false;
+    bool wasCross = false, wasCircle = false, wasSquare = false, wasTriangle = false;
     int frameID = 0;
 
+    // часы
+    uint64_t lastUs = sceKernelGetProcessTime();
+
     for (;;) {
+        // ----- время -----
+        uint64_t nowUs = sceKernelGetProcessTime();
+        ll dt = (ll)(nowUs - lastUs);
+        lastUs = nowUs;
+        if (dt < 0) dt = 0;
+        if (dt > 100000) dt = 100000;
+
         // ----- ввод -----
         OrbisPadData d;
         memset(&d, 0, sizeof(d));
@@ -281,6 +372,7 @@ int main(void) {
         bool btnCross = pressed(btns, ORBIS_PAD_BUTTON_CROSS, wasCross);
         bool btnCircle = pressed(btns, ORBIS_PAD_BUTTON_CIRCLE, wasCircle);
         bool btnSquare = pressed(btns, ORBIS_PAD_BUTTON_SQUARE, wasSquare);
+        bool btnTriangle = pressed(btns, ORBIS_PAD_BUTTON_TRIANGLE, wasTriangle);
 
         // ----- логика -----
         if (!started) {
@@ -291,10 +383,10 @@ int main(void) {
             }
         } else {
             if (owned) {
-                credits += incomeM / FPS;
-                tick++;
-                if (tick >= FPS) {
-                    tick = 0;
+                credits += incomeM * dt / MICRO;
+                tickUs += dt;
+                if (tickUs >= MICRO) {
+                    tickUs -= MICRO;
                     int n = 2 + level;
                     if (n > 8) n = 8;
                     for (int i = 0; i < n; i++) spawnCoin(960, 440);
@@ -305,6 +397,12 @@ int main(void) {
                     popY = 500;
                     popLife = 60;
                 }
+            }
+
+            if (btnTriangle) {
+                credits += BONUS * MICRO;
+                hudFlash = 12;
+                pop2Life = 40;
             }
 
             if (btnSquare) {
@@ -325,8 +423,8 @@ int main(void) {
                     deniedR = 12;
                 } else {
                     credits -= upCost * MICRO;
-                    incomeM = incomeM * 125 / 100;
-                    upCost = upCost * 135 / 100;
+                    incomeM = incomeM * 135 / 100;   // доход x1.35
+                    upCost = upCost * 125 / 100;     // цена x1.25
                     level++;
                     flashR = 12;
                 }
@@ -337,11 +435,14 @@ int main(void) {
             if (deniedL > 0) deniedL--;
             if (deniedR > 0) deniedR--;
             if (appear > 0) appear--;
+            if (hudFlash > 0) hudFlash--;
         }
 
         // ----- рисование -----
+        g_fb = (uint32_t *)scene->RawFB();
+
         if (!started) {
-            scene->FrameBufferFill(bg);
+            rect(scene, 0, 0, W, H, bg);
             int t = (pressT > 0) ? 20 - pressT : 0;
             int depth = (t < 10) ? t : 20 - t;
             Color col = mixC(btn, dark, depth, 10);
@@ -354,7 +455,7 @@ int main(void) {
             drawCentered(scene, "PRESS X", W / 2, 660, 6, white);
         } else {
             const int gy = 640;
-            scene->FrameBufferFill(sky);
+            rect(scene, 0, 0, W, gy + 20, sky);
 
             // солнце и облака
             int glow = 96 + abs((frameID % 80) - 40) / 5;
@@ -400,7 +501,7 @@ int main(void) {
             rect(scene, 0, 780, W, 300, panel);
             rect(scene, 0, 780, W, 6, mixC(panel, white, 1, 4));
 
-            // кнопка 1: Limonade Ciosc
+            // кнопка 1: Limonade Ciosc (квадрат)
             Color lcol, ltxt;
             char l2buf[40];
             if (owned) {
@@ -414,9 +515,9 @@ int main(void) {
                 snprintf(l2buf, sizeof(l2buf), "COST %d", KIOSK_COST);
             }
             drawButton(scene, 120, 810, 810, 230, lcol, ltxt,
-                       "LIMONADE CIOSC", l2buf, "SQUARE", flashL, deniedL);
+                       "LIMONADE CIOSC", l2buf, 3, flashL, deniedL);
 
-            // кнопка 2: улучшение
+            // кнопка 2: улучшение (круг)
             Color rcol, rtxt;
             char r2buf[48];
             bool upOk = owned && level < MAX_LEVEL && credits >= upCost * MICRO;
@@ -426,7 +527,7 @@ int main(void) {
             else if (level >= MAX_LEVEL) snprintf(r2buf, sizeof(r2buf), "MAX LEVEL");
             else snprintf(r2buf, sizeof(r2buf), "COST %lld  LVL %d", upCost, level);
             drawButton(scene, 990, 810, 810, 230, rcol, rtxt,
-                       "UPGRADE X1.25", r2buf, "CIRCLE", flashR, deniedR);
+                       "UPGRADE", r2buf, 2, flashR, deniedR);
 
             // HUD: кредиты справа сверху
             char cbuf[32];
@@ -434,11 +535,18 @@ int main(void) {
             int cw = textW(cbuf, 7);
             int boxW = 110 + cw + 40;
             int boxX = W - 30 - boxW;
-            rect(scene, boxX, 20, boxW, 110, hudBox);
+            rect(scene, boxX, 20, boxW, 110, mixC(hudBox, gold, hudFlash, 24));
             fillCircle(scene, boxX + 55, 75, 30, gold);
             fillCircle(scene, boxX + 55, 75, 20, goldD);
             drawText(scene, "CREDITS", boxX + 110, 28, 3, grayTxt);
             drawText(scene, cbuf, boxX + 110, 62, 7, white);
+
+            // всплывающее +5 под кредитами
+            if (pop2Life > 0) {
+                int t = (pop2Life < 15) ? 15 - pop2Life : 0;
+                drawCentered(scene, "+5", boxX + boxW / 2, 150 - (40 - pop2Life), 6, mixC(gold, sky, t, 15));
+                pop2Life--;
+            }
 
             // HUD: доход слева сверху
             char itmp[16];
@@ -448,6 +556,11 @@ int main(void) {
             int iw = textW(ibuf, 4);
             rect(scene, 30, 20, iw + 60, 70, hudBox);
             drawText(scene, ibuf, 60, 41, 4, white);
+
+            // подсказка: значок треугольника и +5 CREDITS
+            int gx = W / 2 - 120;
+            drawPadButton(scene, 1, gx + 24, 56, 24, 2);
+            drawText(scene, "+5 CREDITS", gx + 62, 46, 3, hudBox);
         }
 
         scene->SubmitFlip(frameID);
