@@ -20,18 +20,19 @@ jobs:
           echo "OO_PS4_TOOLCHAIN=$TC" >> $GITHUB_ENV
       - name: Dump piglet sample
         run: |
+          set +e
           TC=$OO_PS4_TOOLCHAIN
           {
-            echo "### samples"; ls $TC/samples
-            echo "### piglet tree"; ls -laR $TC/samples/piglet | head -200
-            echo "### include"; ls $TC/include | head -150
-            echo "### GL/EGL headers"; ls $TC/include/GLES2 $TC/include/EGL $TC/include/GLES3 2>/dev/null
             echo "### lib"; ls $TC/lib | head -250
-            echo "### files mentioning piglet"; grep -rIl -i "piglet" $TC/include $TC/samples 2>/dev/null | head -60
-            for f in $(find $TC/samples/piglet -type f \( -name '*.c' -o -name '*.cpp' -o -name '*.h' -o -name 'Makefile' -o -name '*.sh' -o -name '*.md' -o -name '*.txt' \) | head -40); do
+            echo "### include/orbis"; ls $TC/include/orbis
+            echo "### stb"; ls $TC/include/stb
+            echo "### piglet README"; cat $TC/samples/piglet/README.md
+            echo "### piglet Makefile"; cat $TC/samples/piglet/Makefile
+            for f in $TC/samples/piglet/piglet/*.cpp $TC/samples/piglet/piglet/*.hpp; do
               echo "=== $f"; cat "$f"
             done
-          } 2>&1 | head -c 600000 > piglet-dump.txt
+            echo "### headers mentioning piglet"; grep -rIl -i piglet $TC/include 2>/dev/null | head -40
+          } > piglet-dump.txt 2>&1
           wc -c piglet-dump.txt
       - name: App from release sample
         run: |
@@ -89,6 +90,7 @@ jobs:
           name: pkg
           path: app/**/*.pkg
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: piglet-dump
           path: piglet-dump.txt
