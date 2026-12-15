@@ -48,7 +48,9 @@ jobs:
           p = "app/piglet/PigletApplication.cpp"
           s = open(p).read()
           snippet = open("cube3d.inc").read()
-          s = "#include <cmath>\n" + s
+          first = '#include "PigletApplication.hpp"'
+          assert first in s
+          s = s.replace(first, first + "\n#include <math.h>", 1)
           assert "EGL_DEPTH_SIZE, 0," in s
           s = s.replace("EGL_DEPTH_SIZE, 0,", "EGL_DEPTH_SIZE, 16,")
           marker = "void PigletApplication::doFrame() {"
