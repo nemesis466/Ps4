@@ -47,65 +47,13 @@ jobs:
           python3 - <<'EOF'
           p = "app/piglet/PigletApplication.cpp"
           s = open(p).read()
-          marker = 'std::cout << "PigletApplication Init OK. NEW" << std::endl;'
-          add = r'''{
-                  const char* pairs[][2] = {
-                      {"texmap/v_0.vert", "texmap/f_0.frag"},
-                      {"texmap/v_1.vert", "texmap/f_1.frag"},
-                      {"swordfish/vpBasic.vert", "swordfish/fpSolidColor.frag"},
-                      {"swordfish/vpBasic.vert", "swordfish/fpAlphaColor.frag"},
-                      {"swordfish/vpBasic.vert", "swordfish/fpAlphaTexture.frag"},
-                      {"swordfish/vpBasic.vert", "swordfish/fpAlphaPNG.frag"},
-                      {"trilithium/vpBasic.vert", "trilithium/fpTexture.frag"},
-                      {"swordfish/vpTexClipZoom.vert", "swordfish/fpAlphaTexture.frag"},
-                      {"swordfish/vpTexClipFan.vert", "swordfish/fpFan.frag"},
-                      {"khronos/earth.vert", "khronos/earth.frag"},
-                      {"khronos/spiritbox.vert", "khronos/spiritbox.frag"},
-                      {"polymer/orbis_highlight.vert", "polymer/orbis_highlight.frag"}
-                  };
-                  for (auto& pr : pairs) {
-                      std::cout << "PROBE START " << pr[0] << " + " << pr[1] << std::endl;
-                      auto pv = fetchShaderByName(pr[0]);
-                      auto pf = fetchShaderByName(pr[1]);
-                      if (pv.second == 0 || pf.second == 0) { std::cout << "PROBE MISSING" << std::endl; continue; }
-                      GLuint pvs = glCreateShader(GL_VERTEX_SHADER);
-                      GLuint pfs = glCreateShader(GL_FRAGMENT_SHADER);
-                      GLuint pprog = glCreateProgram();
-                      glShaderBinary(1, &pvs, 0, pv.first, pv.second);
-                      glShaderBinary(1, &pfs, 0, pf.first, pf.second);
-                      glAttachShader(pprog, pvs);
-                      glAttachShader(pprog, pfs);
-                      glLinkProgram(pprog);
-                      int perr = glGetError();
-                      std::string out = "PROBE RESULT err=0x";
-                      { char hb[16]; snprintf(hb, sizeof(hb), "%x", perr); out += hb; }
-                      GLint pcount = 0;
-                      glGetProgramiv(pprog, GL_ACTIVE_UNIFORMS, &pcount);
-                      out += " | UNIFORMS:";
-                      for (GLint i = 0; i < pcount; ++i) {
-                          char nm[64] = {0}; GLsizei len = 0; GLint sz = 0; GLenum ty = 0;
-                          glGetActiveUniform(pprog, i, 63, &len, &sz, &ty, nm);
-                          char tb[48]; snprintf(tb, sizeof(tb), " %s(%x)x%d", nm, (unsigned)ty, (int)sz);
-                          out += tb;
-                      }
-                      glGetProgramiv(pprog, GL_ACTIVE_ATTRIBUTES, &pcount);
-                      out += " | ATTRIBS:";
-                      for (GLint i = 0; i < pcount; ++i) {
-                          char nm[64] = {0}; GLsizei len = 0; GLint sz = 0; GLenum ty = 0;
-                          glGetActiveAttrib(pprog, i, 63, &len, &sz, &ty, nm);
-                          char tb[48]; snprintf(tb, sizeof(tb), " %s(%x)x%d", nm, (unsigned)ty, (int)sz);
-                          out += tb;
-                      }
-                      std::cout << out << std::endl;
-                      glDeleteShader(pvs);
-                      glDeleteShader(pfs);
-                      glDeleteProgram(pprog);
-                  }
-                  std::cout << "PROBE DONE" << std::endl;
-              }
-              '''
+          snippet = open("cube3d.inc").read()
+          s = "#include <cmath>\n" + s
+          assert "EGL_DEPTH_SIZE, 0," in s
+          s = s.replace("EGL_DEPTH_SIZE, 0,", "EGL_DEPTH_SIZE, 16,")
+          marker = "void PigletApplication::doFrame() {"
           assert marker in s
-          s = s.replace(marker, add + marker)
+          s = s.replace(marker, snippet + "\n    " + marker + "\n        draw3dTest();\n        return;")
           open(p, "w").write(s)
           print("patched")
           EOF
