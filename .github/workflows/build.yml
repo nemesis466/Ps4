@@ -1,5 +1,14 @@
 name: build-pkg
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'Что собирать'
+        type: choice
+        default: game
+        options:
+          - game
+          - piglet
 jobs:
   build:
     runs-on: ubuntu-22.04
@@ -18,23 +27,8 @@ jobs:
           TC=$(dirname "$(find $HOME/oo -type d -name include -path '*Toolchain*' | head -1)")
           chmod -R +x $TC/bin/linux || true
           echo "OO_PS4_TOOLCHAIN=$TC" >> $GITHUB_ENV
-      - name: Dump piglet sample
-        run: |
-          set +e
-          TC=$OO_PS4_TOOLCHAIN
-          {
-            echo "### lib"; ls $TC/lib | head -250
-            echo "### include/orbis"; ls $TC/include/orbis
-            echo "### stb"; ls $TC/include/stb
-            echo "### piglet README"; cat $TC/samples/piglet/README.md
-            echo "### piglet Makefile"; cat $TC/samples/piglet/Makefile
-            for f in $TC/samples/piglet/piglet/*.cpp $TC/samples/piglet/piglet/*.hpp; do
-              echo "=== $f"; cat "$f"
-            done
-            echo "### headers mentioning piglet"; grep -rIl -i piglet $TC/include 2>/dev/null | head -40
-          } > piglet-dump.txt 2>&1
-          wc -c piglet-dump.txt
-      - name: App from release sample
+      - name: App from sample (game)
+        if: ${{ inputs.target != 'piglet' }}
         run: |
           TC=$OO_PS4_TOOLCHAIN
           rm -rf app _common
@@ -44,6 +38,34 @@ jobs:
             git clone --depth 1 https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain /tmp/oo-src
             cp -r /tmp/oo-src/samples/_common _common
           fi
+      - name: App from sample (piglet)
+        if: ${{ inputs.target == 'piglet' }}
+        run: |
+          TC=$OO_PS4_TOOLCHAIN
+          rm -rf app
+          cp -r $TC/samples/piglet app
+          python3 - <<'EOF'
+          p = "app/piglet/PigletApplication.cpp"
+          s = open(p).read()
+          marker = 'std::cout << "PigletApplication Init OK. NEW" << std::endl;'
+          add = '''{
+                  std::string line;
+                  int cnt = 0, total = 0;
+                  for (OrbisShaderBlob* entry{scePrecompiledShaderEntries}; entry->ident != nullptr; ++entry) {
+                      line += entry->ident;
+                      line += " | ";
+                      ++total;
+                      if (++cnt == 6) { std::cout << "SHADERS " << line << std::endl; line.clear(); cnt = 0; }
+                  }
+                  if (cnt) std::cout << "SHADERS " << line << std::endl;
+                  std::cout << "SHADER TOTAL " << total << std::endl;
+              }
+              '''
+          assert marker in s
+          s = s.replace(marker, add + marker)
+          open(p, "w").write(s)
+          print("patched")
+          EOF
       - name: Modules and right.sprx
         run: |
           mkdir -p app/sce_module app/sce_sys/about
@@ -57,9 +79,11 @@ jobs:
           ls -la app/sce_module app/sce_sys/about
       - name: Unique ID
         run: |
-          NEW_TITLE="Antropic API"
-          NEW_ID="CLAD00000"
-          NEW_LABEL="ANTROPHICAPI0001"
+          if [ "${{ inputs.target }}" = "piglet" ]; then
+            NEW_TITLE="Piglet Test"; NEW_ID="CLAD00001"; NEW_LABEL="ANTROPHICAPI0002"
+          else
+            NEW_TITLE="Antropic API"; NEW_ID="CLAD00000"; NEW_LABEL="ANTROPHICAPI0001"
+          fi
           sed -i "s/^TITLE .*/TITLE       := $NEW_TITLE/; s/^TITLE_ID .*/TITLE_ID    := $NEW_ID/; s/^CONTENT_ID .*/CONTENT_ID  := IV0000-${NEW_ID}_00-${NEW_LABEL}/" app/Makefile
           grep -nE '^(TITLE|TITLE_ID|CONTENT_ID)' app/Makefile
       - name: Icon
@@ -70,7 +94,8 @@ jobs:
           else
             echo "icon0.png not found in repo root, using sample icon"
           fi
-      - name: Our app
+      - name: Our app (game)
+        if: ${{ inputs.target != 'piglet' }}
         run: |
           cp src/main.cpp app/hello_world/main.cpp
           cp _common/graphics.cpp _common/graphics.h _common/log.h app/hello_world/
@@ -80,7 +105,9 @@ jobs:
           sed -i 's/^#EXTRAFLAGS.*/EXTRAFLAGS  := -O2/' app/Makefile
           grep -nE '^(LIBS|EXTRAFLAGS)' app/Makefile
       - name: Build
-        run: make -C app PROJDIR=hello_world
+        env:
+          PROJ: ${{ inputs.target == 'piglet' && 'piglet' || 'hello_world' }}
+        run: make -C app PROJDIR=$PROJ
       - name: Pkg info
         run: |
           P=$(find app -name '*.pkg' | head -1)
@@ -89,8 +116,3 @@ jobs:
         with:
           name: pkg
           path: app/**/*.pkg
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: piglet-dump
-          path: piglet-dump.txt
