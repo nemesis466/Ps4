@@ -27,6 +27,12 @@ jobs:
           TC=$(dirname "$(find $HOME/oo -type d -name include -path '*Toolchain*' | head -1)")
           chmod -R +x $TC/bin/linux || true
           echo "OO_PS4_TOOLCHAIN=$TC" >> $GITHUB_ENV
+      - name: Convert models (piglet)
+        if: ${{ inputs.target == 'piglet' }}
+        run: |
+          pip3 install numpy pillow
+          python3 convert_models.py assets models.inc
+          ls -la models.inc
       - name: App from sample (game)
         if: ${{ inputs.target != 'piglet' }}
         run: |
@@ -47,7 +53,7 @@ jobs:
           python3 - <<'EOF'
           p = "app/piglet/PigletApplication.cpp"
           s = open(p).read()
-          snippet = open("cube3d.inc").read()
+          snippet = open("models.inc").read() + "\n" + open("viewer3d.inc").read()
           first = '#include "PigletApplication.hpp"'
           assert first in s
           s = s.replace(first, first + "\n#include <math.h>", 1)
