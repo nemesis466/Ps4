@@ -1,0 +1,117 @@
+name: build-pkg
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'Что собирать'
+        type: choice
+        default: game
+        options:
+          - game
+          - piglet
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '6.0.x' }
+      - run: sudo apt-get update && sudo apt-get install -y clang lld make curl unzip xxd git
+      - name: OpenOrbis toolchain
+        run: |
+          mkdir -p $HOME/oo && cd $HOME/oo
+          curl -sL https://api.github.com/repos/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/latest -o rel.json
+          URL=$(grep browser_download_url rel.json | cut -d'"' -f4 | grep -viE 'win|mac|\.exe|\.pkg' | head -1)
+          curl -fsL "$URL" -o tc.bin
+          tar xf tc.bin || unzip -q tc.bin
+          TC=$(dirname "$(find $HOME/oo -type d -name include -path '*Toolchain*' | head -1)")
+          chmod -R +x $TC/bin/linux || true
+          echo "OO_PS4_TOOLCHAIN=$TC" >> $GITHUB_ENV
+      - name: Convert models (piglet)
+        if: ${{ inputs.target == 'piglet' }}
+        run: |
+          pip3 install numpy pillow
+          python3 convert_models.py assets models.inc
+          ls -la models.inc
+      - name: App from sample (game)
+        if: ${{ inputs.target != 'piglet' }}
+        run: |
+          TC=$OO_PS4_TOOLCHAIN
+          rm -rf app _common
+          cp -r $TC/samples/hello_world app
+          if [ -d $TC/samples/_common ]; then cp -r $TC/samples/_common _common
+          else
+            git clone --depth 1 https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain /tmp/oo-src
+            cp -r /tmp/oo-src/samples/_common _common
+          fi
+      - name: App from sample (piglet)
+        if: ${{ inputs.target == 'piglet' }}
+        run: |
+          TC=$OO_PS4_TOOLCHAIN
+          rm -rf app
+          cp -r $TC/samples/piglet app
+          python3 - <<'EOF'
+          p = "app/piglet/PigletApplication.cpp"
+          s = open(p).read()
+          snippet = open("models.inc").read() + "\n" + open("viewer3d.inc").read()
+          first = '#include "PigletApplication.hpp"'
+          assert first in s
+          s = s.replace(first, first + "\n#include <math.h>", 1)
+          assert "EGL_DEPTH_SIZE, 0," in s
+          s = s.replace("EGL_DEPTH_SIZE, 0,", "EGL_DEPTH_SIZE, 16,")
+          marker = "void PigletApplication::doFrame() {"
+          assert marker in s
+          s = s.replace(marker, snippet + "\n    " + marker + "\n        draw3dTest();\n        return;")
+          open(p, "w").write(s)
+          print("patched")
+          EOF
+      - name: Modules and right.sprx
+        run: |
+          mkdir -p app/sce_module app/sce_sys/about
+          for f in libc.prx libSceFios2.prx; do
+            F=$(find $HOME/oo -name "$f" | head -1)
+            echo "$f -> $F"
+            [ -n "$F" ] && cp -f "$F" app/sce_module/
+          done
+          F=$(find $HOME/oo -name right.sprx | head -1)
+          [ -n "$F" ] && cp -f "$F" app/sce_sys/about/right.sprx
+          ls -la app/sce_module app/sce_sys/about
+      - name: Unique ID
+        run: |
+          if [ "${{ inputs.target }}" = "piglet" ]; then
+            NEW_TITLE="Piglet Test"; NEW_ID="CLAD00001"; NEW_LABEL="ANTROPHICAPI0002"
+          else
+            NEW_TITLE="Antropic API"; NEW_ID="CLAD00000"; NEW_LABEL="ANTROPHICAPI0001"
+          fi
+          sed -i "s/^TITLE .*/TITLE       := $NEW_TITLE/; s/^TITLE_ID .*/TITLE_ID    := $NEW_ID/; s/^CONTENT_ID .*/CONTENT_ID  := IV0000-${NEW_ID}_00-${NEW_LABEL}/" app/Makefile
+          grep -nE '^(TITLE|TITLE_ID|CONTENT_ID)' app/Makefile
+      - name: Icon
+        run: |
+          if [ -f icon0.png ]; then
+            cp -f icon0.png app/sce_sys/icon0.png
+            file app/sce_sys/icon0.png
+          else
+            echo "icon0.png not found in repo root, using sample icon"
+          fi
+      - name: Our app (game)
+        if: ${{ inputs.target != 'piglet' }}
+        run: |
+          cp src/main.cpp app/hello_world/main.cpp
+          cp _common/graphics.cpp _common/graphics.h _common/log.h app/hello_world/
+          sed -i '/^public:/a char *RawFB() { return frameBuffers[activeFrameBufferIdx]; }' app/hello_world/graphics.h
+          grep -n 'RawFB' app/hello_world/graphics.h
+          sed -i 's/^LIBS .*/LIBS        := -lc -lkernel -lc++ -lSceVideoOut -lScePad -lSceUserService -lSceSysmodule/' app/Makefile
+          sed -i 's/^#EXTRAFLAGS.*/EXTRAFLAGS  := -O2/' app/Makefile
+          grep -nE '^(LIBS|EXTRAFLAGS)' app/Makefile
+      - name: Build
+        env:
+          PROJ: ${{ inputs.target == 'piglet' && 'piglet' || 'hello_world' }}
+        run: make -C app PROJDIR=$PROJ
+      - name: Pkg info
+        run: |
+          P=$(find app -name '*.pkg' | head -1)
+          ls -l "$P"; sha256sum "$P"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pkg
+          path: app/**/*.pkg
