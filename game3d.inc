@@ -95,20 +95,11 @@ static void game3d_reset() {
 }
 
 static void game3d_openPad() {
-    if (game3d_padTried) return;
+    // Keep the known-good startup path: do not initialize Pad/UserService yet.
+    // The verified PS4 build starts reliably with controller services disabled.
     game3d_padTried = true;
-    OrbisUserServiceInitializeParams params{};
-    params.priority = ORBIS_KERNEL_PRIO_FIFO_NORMAL;
-    int userInit = sceUserServiceInitialize(&params);
-    int padInit = scePadInit();
-    int32_t userId = 0;
-    int userResult = sceUserServiceGetInitialUser(&userId);
-    if (userResult >= 0)
-        game3d_pad = scePadOpen(userId, ORBIS_PAD_PORT_TYPE_STANDARD, 0, nullptr);
-    std::cout << "GAME3D: userService=" << userInit << " padInit=" << padInit
-              << " userResult=" << userResult << " pad=" << game3d_pad << std::endl;
+    game3d_pad = -1;
 }
-
 static void game3d_transform(float* out, float x, float y, float z,
                              float sx, float sy, float sz, float angle) {
     float T[16], R[16], S[16], TR[16];
