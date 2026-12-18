@@ -59,7 +59,7 @@ jobs:
               snippet += "\n" + open("game3d.inc").read()
               init_marker = "bool PigletApplication::Init() {"
               assert init_marker in s
-              s = s.replace(init_marker, init_marker + "\n        game3d_openPad();", 1)
+              # Diagnostic build: leave DualShock initialization disabled.
               replacement = "void PigletApplication::doFrame() {\n        game3d_frame();\n        return;"
           else:
               replacement = "void PigletApplication::doFrame() {\n        draw3dTest();\n        return;"
