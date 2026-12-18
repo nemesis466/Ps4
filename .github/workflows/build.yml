@@ -82,7 +82,7 @@ jobs:
           if [ "${{ inputs.target || 'game' }}" = "piglet" ]; then
             NEW_TITLE="3D Asset Viewer"; NEW_ID="CLAD00001"; NEW_LABEL="ANTROPHICAPI0002"
           else
-            NEW_TITLE="Zombie 3D"; NEW_ID="ZMB3D0001"; NEW_LABEL="ZOMBIE3DGAME0001"
+            NEW_TITLE="Antropic API"; NEW_ID="CLAD00000"; NEW_LABEL="ANTROPHICAPI0001"
           fi
           sed -i "s/^TITLE .*/TITLE       := $NEW_TITLE/; s/^TITLE_ID .*/TITLE_ID    := $NEW_ID/; s/^CONTENT_ID .*/CONTENT_ID  := IV0000-${NEW_ID}_00-${NEW_LABEL}/" app/Makefile
           sed -i 's|^LIBS.*|LIBS        := -lc -lkernel -lc++ -lSceShellCoreUtil -lSceSysmodule -lSceSystemService -lScePigletv2VSH -lScePrecompiledShaders -lSceRtc -lScePad -lSceUserService|' app/Makefile
