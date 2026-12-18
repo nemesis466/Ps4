@@ -492,8 +492,10 @@ static void drawCrate(float w, int hp, int hpMax, int frame) {
     int barY = top - imax(8, (int)(18 * s));
     rect(cx - barW / 2, barY, barW, imax(5, (int)(9 * s)), dark);
     int fillW = (barW - 2) * imax(0, hp) / imax(1, hpMax);
-    rect(cx - barW / 2 + 1, barY + 1, fillW, imax(3, (int)(9 * s)) - 2,
-         hp * 3 > hpMax * 2 ? (Color){70, 205, 95} : (Color){225, 65, 55});
+    Color hpColor;
+    if (hp * 3 > hpMax * 2) { hpColor.r = 70; hpColor.g = 205; hpColor.b = 95; }
+    else { hpColor.r = 225; hpColor.g = 65; hpColor.b = 55; }
+    rect(cx - barW / 2 + 1, barY + 1, fillW, imax(3, (int)(9 * s)) - 2, hpColor);
     if (frame % 30 < 4) {
         Color spark = {255, 220, 95};
         rect(cx - 2, top - 5, 4, 4, spark);
@@ -675,7 +677,7 @@ int main(void) {
                 for (int i = 0; i < nObjs; i++) {
                     Obj &candidate = objs[i];
                     if (candidate.type != 3 || candidate.done) continue;
-                    if (candidate.w <= 0.0f || candidate.w > 680.0f) continue;
+                    if (candidate.w < -180.0f || candidate.w > 680.0f) continue;
                     if (!targetBox || candidate.w < targetBox->w) targetBox = &candidate;
                 }
                 if (targetBox) {
