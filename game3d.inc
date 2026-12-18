@@ -94,7 +94,7 @@ static void game3d_reset() {
     for (int i = 0; i < 32; ++i) game3d_bullets[i].active = false;
 }
 
-// Called once from PigletApplication::Init, before the render loop.
+// Pad initialization intentionally disabled in diagnostic build #51.
 static void game3d_openPad() {
     if (game3d_padTried) return;
     game3d_padTried = true;
