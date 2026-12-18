@@ -34,7 +34,16 @@ static int game3d_pad = -1;
 static bool game3d_padTried = false;
 static bool game3d_prevCross = false;
 static bool game3d_prevSquare = false;
-static int game3d_state = 1; // 1 = playing, 2 = paused, 3 = game over
+static bool game3d_prevOptions = false;
+static bool game3d_prevUp = false;
+static bool game3d_prevDown = false;
+static bool game3d_prevLeft = false;
+static bool game3d_prevRight = false;
+static int game3d_state = 0; // 0 menu, 1 playing, 2 paused, 3 game over, 4 settings
+static int game3d_menuSelection = 0;
+static int game3d_quality = 1; // 0 low, 1 balanced, 2 high
+static int game3d_sensitivity = 2;
+static int game3d_cameraMode = 1;
 
 static int game3d_soldiers = 5;
 static int game3d_lives = 3;
@@ -86,10 +95,18 @@ static void game3d_reset() {
 }
 
 static void game3d_openPad() {
-    // Diagnostic build: skip pad/user-service startup entirely.
-    // The verified Piglet viewer does not need these services.
+    if (game3d_padTried) return;
     game3d_padTried = true;
-    game3d_pad = -1;
+    OrbisUserServiceInitializeParams params{};
+    params.priority = ORBIS_KERNEL_PRIO_FIFO_NORMAL;
+    int userInit = sceUserServiceInitialize(&params);
+    int padInit = scePadInit();
+    int32_t userId = 0;
+    int userResult = sceUserServiceGetInitialUser(&userId);
+    if (userResult >= 0)
+        game3d_pad = scePadOpen(userId, ORBIS_PAD_PORT_TYPE_STANDARD, 0, nullptr);
+    std::cout << "GAME3D: userService=" << userInit << " padInit=" << padInit
+              << " userResult=" << userResult << " pad=" << game3d_pad << std::endl;
 }
 
 static void game3d_transform(float* out, float x, float y, float z,
@@ -108,10 +125,11 @@ static void game3d_draw(int model, const float* pv, float x, float y, float z,
                         float lr = 0.35f, float lg = 0.72f, float lb = 0.62f) {
     if (model < 0 || model >= MODEL_COUNT) return;
     float M[16], MVP[16], N[16];
-    game3d_transform(M, x, y, z, sx, sy, sz, angle);
+    // Global 2x object scale requested; keep world spacing and camera independent.
+    game3d_transform(M, x, y, z, sx * 2.0f, sy * 2.0f, sz * 2.0f, angle);
     m4_mul(MVP, pv, M);
     m4_rotY(N, angle);
-    float light[3] = {lr, lg, lb};
+    float light[3] = {0.72f + lr * 0.18f, 0.82f + lg * 0.12f, 0.92f + lb * 0.08f};
     glUniform3fv(v_light, 1, light);
     v_drawModel(model, MVP, N);
 }
@@ -283,25 +301,59 @@ static void game3d_updateInput() {
     OrbisPadData pad{};
     if (scePadReadState(game3d_pad, &pad) < 0 || !pad.connected) return;
 
+    bool cross = (pad.buttons & ORBIS_PAD_BUTTON_CROSS) != 0;
+    bool square = (pad.buttons & ORBIS_PAD_BUTTON_SQUARE) != 0;
+    bool options = (pad.buttons & ORBIS_PAD_BUTTON_OPTIONS) != 0;
+    bool up = (pad.buttons & ORBIS_PAD_BUTTON_UP) != 0;
+    bool down = (pad.buttons & ORBIS_PAD_BUTTON_DOWN) != 0;
+    bool left = (pad.buttons & ORBIS_PAD_BUTTON_LEFT) != 0;
+    bool right = (pad.buttons & ORBIS_PAD_BUTTON_RIGHT) != 0;
+    bool crossPressed = cross && !game3d_prevCross;
+    bool squarePressed = square && !game3d_prevSquare;
+    bool optionsPressed = options && !game3d_prevOptions;
+    bool upPressed = up && !game3d_prevUp;
+    bool downPressed = down && !game3d_prevDown;
+    bool leftPressed = left && !game3d_prevLeft;
+    bool rightPressed = right && !game3d_prevRight;
+    game3d_prevCross = cross; game3d_prevSquare = square;
+    game3d_prevOptions = options; game3d_prevUp = up; game3d_prevDown = down;
+    game3d_prevLeft = left; game3d_prevRight = right;
+
+    if (optionsPressed) {
+        if (game3d_state == 1) game3d_state = 2;
+        else if (game3d_state == 2) game3d_state = 0;
+        else if (game3d_state == 4) game3d_state = 0;
+        else game3d_state = 0;
+        return;
+    }
+    if (game3d_state == 0) {
+        if (upPressed || downPressed) game3d_menuSelection = 1 - game3d_menuSelection;
+        if (crossPressed) {
+            if (game3d_menuSelection == 0) game3d_reset();
+            else game3d_state = 4;
+        }
+        return;
+    }
+    if (game3d_state == 4) {
+        if (upPressed || downPressed) game3d_menuSelection = (game3d_menuSelection + 1) % 4;
+        if (leftPressed || rightPressed) {
+            int d = rightPressed ? 1 : -1;
+            if (game3d_menuSelection == 0) game3d_quality = (game3d_quality + d + 3) % 3;
+            if (game3d_menuSelection == 1) game3d_sensitivity = (game3d_sensitivity + d + 5) % 5;
+            if (game3d_menuSelection == 2) game3d_cameraMode = 1 - game3d_cameraMode;
+        }
+        if (crossPressed && game3d_menuSelection == 3) game3d_state = 0;
+        return;
+    }
+
     float axis = ((int)pad.leftStick.x - 128) / 127.0f;
     if (axis > -0.12f && axis < 0.12f) axis = 0.0f;
-    game3d_lane += axis * 0.075f;
+    game3d_lane += axis * (0.035f + game3d_sensitivity * 0.02f);
     if (game3d_lane < -3.2f) game3d_lane = -3.2f;
     if (game3d_lane > 3.2f) game3d_lane = 3.2f;
 
-    bool cross = (pad.buttons & ORBIS_PAD_BUTTON_CROSS) != 0;
-    bool square = (pad.buttons & ORBIS_PAD_BUTTON_SQUARE) != 0;
-    bool crossPressed = cross && !game3d_prevCross;
-    bool squarePressed = square && !game3d_prevSquare;
-    game3d_prevCross = cross;
-    game3d_prevSquare = square;
-
-    if (squarePressed || (crossPressed && game3d_state == 3)) {
-        game3d_reset();
-    } else if (crossPressed) {
-        if (game3d_state == 1) game3d_state = 2;
-        else if (game3d_state == 2) game3d_state = 1;
-    }
+    if (squarePressed || (crossPressed && game3d_state == 3)) game3d_reset();
+    else if (crossPressed && game3d_state == 2) game3d_state = 1;
 }
 
 static void game3d_update() {
@@ -484,6 +536,35 @@ static void game3d_drawHud() {
     glEnable(GL_DEPTH_TEST);
 }
 
+static void game3d_drawMenu() {
+    glDisable(GL_DEPTH_TEST);
+    glEnable(GL_SCISSOR_TEST);
+    game3d_uiRect(430, 210, 1060, 660, 0.015f, 0.025f, 0.055f);
+    game3d_uiRect(452, 232, 1016, 616, 0.055f, 0.095f, 0.15f);
+    game3d_uiRect(500, 300, 920, 118, game3d_menuSelection == 0 ? 0.12f : 0.07f,
+                  0.24f, 0.32f);
+    game3d_uiRect(500, 450, 920, 118, game3d_menuSelection == 1 ? 0.12f : 0.07f,
+                  0.24f, 0.32f);
+    if (game3d_state == 4) {
+        for (int i = 0; i < 4; ++i) {
+            float hi = (game3d_menuSelection == i) ? 0.22f : 0.08f;
+            game3d_uiRect(500, 290 + i * 125, 920, 88, hi, 0.18f, 0.25f);
+            game3d_uiRect(1240, 318 + i * 125, 130, 32, 0.15f, 0.85f, 0.68f);
+        }
+        game3d_uiNumber(game3d_quality + 1, 1, 1300, 330, 3, 1,1,1);
+        game3d_uiNumber(game3d_sensitivity + 1, 1, 1300, 455, 3, 1,1,1);
+        game3d_uiNumber(game3d_cameraMode + 1, 1, 1300, 580, 3, 1,1,1);
+        game3d_uiRect(500, 665, 920, 88, game3d_menuSelection == 3 ? 0.20f : 0.08f,
+                      0.22f, 0.32f);
+    } else {
+        game3d_uiRect(500, 600, 920, 118, 0.06f, 0.14f, 0.20f);
+        game3d_uiNumber(1, 1, 900, 340, 9, 1,1,1);
+        game3d_uiNumber(2, 1, 900, 490, 9, 1,1,1);
+    }
+    glDisable(GL_SCISSOR_TEST);
+    glEnable(GL_DEPTH_TEST);
+}
+
 static void game3d_frame() {
     static bool modelSetup = false;
     if (!v_ready && !v_failed) {
@@ -518,7 +599,7 @@ static void game3d_frame() {
     float P[16], CamRot[16], CamPos[16], V[16], PV[16];
     m4_perspective(P, 0.92f, 1920.0f / 1080.0f, 0.35f, 70.0f);
     m4_rotX(CamRot, 0.52f); // camera pitched down toward the playfield
-    m4_translate(CamPos, 0.0f, -5.2f, -12.5f);
+    m4_translate(CamPos, 0.0f, -6.2f, -15.0f);
     m4_mul(V, CamRot, CamPos);
     m4_mul(PV, P, V);
 
@@ -549,17 +630,16 @@ static void game3d_frame() {
                     0.0f, 0.92f, 0.72f, 0.28f);
     }
 
-    // Player squad with rifles.
-    for (int i = 0; i < game3d_soldiers; ++i) {
+    // Squad: the Soldier asset already contains its weapon; skip redundant rifle mesh draws.
+    int visibleSoldiers = game3d_soldiers;
+    if (game3d_quality == 0 && visibleSoldiers > 8) visibleSoldiers = 8;
+    for (int i = 0; i < visibleSoldiers; ++i) {
         int row = i / 5;
         int col = i % 5;
         float x = game3d_lane + ((float)col - 2.0f) * 0.62f;
         float z = 3.6f + row * 0.72f;
         game3d_draw(soldierModel, PV, x, 0.0f, z,
                     0.48f, 0.48f, 0.48f, 3.1415926f);
-        game3d_draw(rifleModel, PV, x + 0.22f, 0.42f, z - 0.28f,
-                    0.105f, 0.105f, 0.105f, 1.5707963f,
-                    0.55f, 0.65f, 0.82f);
     }
 
     // Zombies and boss.
@@ -577,16 +657,9 @@ static void game3d_frame() {
                     e.boss ? 0.24f : 0.48f);
     }
 
-    // Flying projectiles.
-    for (int i = 0; i < 32; ++i) {
-        const Game3dBullet& b = game3d_bullets[i];
-        if (!b.active) continue;
-        game3d_draw(rifleModel, PV, b.x, 0.58f, b.z,
-                    0.028f, 0.028f, 0.028f, 1.5707963f,
-                    1.0f, 0.82f, 0.28f);
-    }
-
+    // Projectile simulation remains active; omit per-bullet model draws to save GPU submissions.
     game3d_drawHud();
+    if (game3d_state == 0 || game3d_state == 4) game3d_drawMenu();
 
     if (game3d_frameNo == 1)
         std::cout << "GAME3D: started. Left stick moves; CROSS pauses/resumes; SQUARE resets."
