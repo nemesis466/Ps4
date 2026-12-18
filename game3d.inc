@@ -95,10 +95,27 @@ static void game3d_reset() {
 }
 
 static void game3d_openPad() {
-    // Keep the known-good startup path: do not initialize Pad/UserService yet.
-    // The verified PS4 build starts reliably with controller services disabled.
+    if (game3d_padTried) return;
     game3d_padTried = true;
-    game3d_pad = -1;
+
+    // Ported in the same order and with the same priority as the user's
+    // confirmed working PS4 project.
+    OrbisUserServiceInitializeParams up{};
+    up.priority = ORBIS_KERNEL_PRIO_FIFO_LOWEST;
+    int userServiceResult = sceUserServiceInitialize(&up);
+
+    int32_t userId = 0;
+    int userResult = sceUserServiceGetInitialUser(&userId);
+
+    int padInitResult = scePadInit();
+    if (userResult >= 0)
+        game3d_pad = scePadOpen(userId, 0, 0, nullptr);
+
+    std::cout << "GAME3D: userService=" << userServiceResult
+              << " userResult=" << userResult
+              << " padInit=" << padInitResult
+              << " userId=" << userId
+              << " pad=" << game3d_pad << std::endl;
 }
 static void game3d_transform(float* out, float x, float y, float z,
                              float sx, float sy, float sz, float angle) {
@@ -287,18 +304,20 @@ static void game3d_updateBullets() {
 }
 
 static void game3d_updateInput() {
-    // Diagnostic build: controller input is disabled until startup is verified.
     if (game3d_pad < 0) return;
-    OrbisPadData pad{};
-    if (scePadReadState(game3d_pad, &pad) < 0 || !pad.connected) return;
 
-    bool cross = (pad.buttons & ORBIS_PAD_BUTTON_CROSS) != 0;
-    bool square = (pad.buttons & ORBIS_PAD_BUTTON_SQUARE) != 0;
-    bool options = (pad.buttons & ORBIS_PAD_BUTTON_OPTIONS) != 0;
-    bool up = (pad.buttons & ORBIS_PAD_BUTTON_UP) != 0;
-    bool down = (pad.buttons & ORBIS_PAD_BUTTON_DOWN) != 0;
-    bool left = (pad.buttons & ORBIS_PAD_BUTTON_LEFT) != 0;
-    bool right = (pad.buttons & ORBIS_PAD_BUTTON_RIGHT) != 0;
+    // Match the confirmed working project's read/edge-detection pattern.
+    OrbisPadData d{};
+    bool readOk = (scePadReadState(game3d_pad, &d) == 0);
+    unsigned int buttons = readOk ? d.buttons : 0;
+
+    bool cross = (buttons & ORBIS_PAD_BUTTON_CROSS) != 0;
+    bool square = (buttons & ORBIS_PAD_BUTTON_SQUARE) != 0;
+    bool options = (buttons & ORBIS_PAD_BUTTON_OPTIONS) != 0;
+    bool up = (buttons & ORBIS_PAD_BUTTON_UP) != 0;
+    bool down = (buttons & ORBIS_PAD_BUTTON_DOWN) != 0;
+    bool left = (buttons & ORBIS_PAD_BUTTON_LEFT) != 0;
+    bool right = (buttons & ORBIS_PAD_BUTTON_RIGHT) != 0;
     bool crossPressed = cross && !game3d_prevCross;
     bool squarePressed = square && !game3d_prevSquare;
     bool optionsPressed = options && !game3d_prevOptions;
