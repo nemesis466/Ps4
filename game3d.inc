@@ -356,7 +356,7 @@ static void game3d_updateInput() {
         return;
     }
 
-    float axis = ((int)pad.leftStick.x - 128) / 127.0f;
+    float axis = ((int)d.leftStick.x - 128) / 127.0f;
     if (axis > -0.12f && axis < 0.12f) axis = 0.0f;
     game3d_lane += axis * (0.035f + game3d_sensitivity * 0.02f);
     if (game3d_lane < -3.2f) game3d_lane = -3.2f;
