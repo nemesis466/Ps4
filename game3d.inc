@@ -223,6 +223,7 @@ static void game3d_damageEnemy(int index) {
 }
 
 static void game3d_fire() {
+    if (game3d_soldiers <= 0) return;
     int target = game3d_findTarget();
     bool toCrate = (target < 0 && game3d_crateActive);
     if (target < 0 && !toCrate) return;
@@ -350,6 +351,7 @@ static void game3d_update() {
             e.active = false;
             game3d_lives -= e.boss ? 2 : 1;
             game3d_soldiers -= e.boss ? 2 : 1;
+            if (e.boss) { game3d_bossSpawned = false; game3d_spawnTimer = 0; }
         }
     }
 
