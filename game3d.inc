@@ -482,9 +482,8 @@ static void game3d_drawHud() {
     game3d_uiRect(206, 30, 8, 52, 1.0f, 0.68f, 0.12f);
     game3d_uiRect(364, 30, 8, 52, 0.12f, 0.95f, 0.48f);
 
-    game3d_uiNumber(game3d_soldiers, 2, 60, 38, 5, 0.55f, 0.78f, 1.0f);
-    game3d_uiNumber(game3d_level, 2, 240, 38, 5, 1.0f, 0.80f, 0.28f);
-    game3d_uiNumber(game3d_score % 10000, 4, 390, 38, 4, 0.35f, 1.0f, 0.66f);
+    // Keep the HUD lightweight: counters are represented by bars to avoid
+    // dozens of per-frame scissored clears from the seven-segment font.
 
     // Wave progress and remaining lives.
     game3d_uiRect(22, 108, 600, 14, 0.035f, 0.075f, 0.12f);
@@ -619,10 +618,12 @@ static void game3d_frame() {
     // Ground and lane guides.
     game3d_draw(crateModel, PV, 0.0f, -0.42f, -1.0f,
                 5.2f, 0.10f, 11.5f, 0.0f);
-    for (int lane = -1; lane <= 1; ++lane)
-        game3d_draw(crateModel, PV, (float)lane * 2.1f, -0.30f, -2.0f,
-                    0.035f, 0.012f, 8.8f, 0.0f,
-                    0.55f, 0.62f, 0.72f);
+    if (game3d_quality > 0) {
+        for (int lane = -1; lane <= 1; ++lane)
+            game3d_draw(crateModel, PV, (float)lane * 2.1f, -0.30f, -2.0f,
+                        0.035f, 0.012f, 8.8f, 0.0f,
+                        0.55f, 0.62f, 0.72f);
+    }
 
     // Reward crate.
     if (game3d_crateActive) {
