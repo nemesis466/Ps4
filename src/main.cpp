@@ -721,6 +721,7 @@ int main(void) {
                         continue;
                     }
                     if (o.type == 3) {
+                        if (o.w > 0.0f) continue;
                         if (o.hp > 0) {
                             o.w = 0.0f;
                             continue;
