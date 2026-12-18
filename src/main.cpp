@@ -207,11 +207,12 @@ static void initTables() {
 // ---------- объекты уровня ----------
 
 struct Obj {
-    int type;       // 0 ворота, 1 зомби, 2 босс
+    int type;       // 0 ворота, 1 зомби, 2 босс, 3 ящик
     float w;        // расстояние до толпы
     int k1, v1, k2, v2;   // ворота: слева (вид, значение), справа
     int lane;       // зомби: позиция в тысячных долях (-1000..1000)
     int count;      // зомби: сколько
+    int hp, hpMax, reward;
     bool done;
 };
 
@@ -242,6 +243,15 @@ static void genLevel(int lvl) {
             pickOp(lvl, o.k1, o.v1);
             pickOp(lvl, o.k2, o.v2);
             if (o.k1 == 2 && o.k2 == 2) { o.k2 = 0; o.v2 = 10 + rnd(15); }
+
+            // Разрушаемый ящик перед следующей группой противников.
+            Obj &box = objs[nObjs++];
+            memset(&box, 0, sizeof(box));
+            box.type = 3;
+            box.w = w + 250.0f;
+            box.hpMax = 45 + lvl * 18;
+            box.hp = box.hpMax;
+            box.reward = 8 + lvl * 3 + rnd(8);
         } else {
             int base = 6 + rnd(8) + lvl * 4 + i * 3;
             if (i >= 3) {
@@ -452,6 +462,46 @@ static void drawBoss(float w, int frame) {
     drawOutlined(buf, cx + 4 * tsc, by - 7 * tsc - 4 * tsc / 2, tsc, white);
 }
 
+static void drawCrate(float w, int hp, int hpMax, int frame) {
+    float s = proj(w);
+    int y = screenY(s);
+    int cx = 960;
+    int size = (int)(112 * s);
+    if (size < 5) return;
+    int x = cx - size / 2;
+    int top = y - size;
+    Color wood = {145, 83, 42};
+    Color light = {205, 137, 72};
+    Color dark = {83, 48, 30};
+    Color metal = {65, 68, 75};
+    rect(x, top, size, size, dark);
+    rect(x + 5, top + 5, size - 10, size - 10, wood);
+    int beam = imax(2, size / 9);
+    rect(x + beam, top + beam, size - beam * 2, beam, light);
+    rect(x + beam, top + size - beam * 2, size - beam * 2, beam, light);
+    rect(x + beam, top + beam, beam, size - beam * 2, light);
+    rect(x + size - beam * 2, top + beam, beam, size - beam * 2, light);
+    // Диагональные распорки стилизованы ступенчатой полосой.
+    for (int k = 0; k < size / 2; k += imax(2, size / 18)) {
+        rect(x + size / 4 + k, top + size / 4 + k, imax(2, size / 14), imax(2, size / 14), light);
+        rect(x + size * 3 / 4 - k, top + size / 4 + k, imax(2, size / 14), imax(2, size / 14), light);
+    }
+    rect(x + size / 2 - beam / 2, top, beam, size, metal);
+    rect(x, top + size / 2 - beam / 2, size, beam, metal);
+    int barW = size + 12;
+    int barY = top - imax(8, (int)(18 * s));
+    rect(cx - barW / 2, barY, barW, imax(5, (int)(9 * s)), dark);
+    int fillW = (barW - 2) * imax(0, hp) / imax(1, hpMax);
+    Color hpColor;
+    if (hp * 3 > hpMax * 2) { hpColor.r = 70; hpColor.g = 205; hpColor.b = 95; }
+    else { hpColor.r = 225; hpColor.g = 65; hpColor.b = 55; }
+    rect(cx - barW / 2 + 1, barY + 1, fillW, imax(3, (int)(9 * s)) - 2, hpColor);
+    if (frame % 30 < 4) {
+        Color spark = {255, 220, 95};
+        rect(cx - 2, top - 5, 4, 4, spark);
+    }
+}
+
 static void drawCactus(int x, int y, float s) {
     int h = (int)(130 * s);
     int t = imax(2, (int)(18 * s));
@@ -525,6 +575,9 @@ static void drawWorld(float dist, int frame) {
 static int g_state = 0;      // 0 меню, 1 бег, 2 бой с боссом, 3 победа, 4 поражение
 static int g_level = 1;
 static int g_n = 10;
+static long long boxFireAcc = 0;
+static float boxShotFlash = 0.0f;
+static int boxShotX = 960, boxShotY = 500;
 static float g_lane = 0.0f;
 static float g_dist = 0.0f;
 static float g_total = 1.0f;
@@ -538,6 +591,8 @@ static void startLevel() {
     if (g_total < 1.0f) g_total = 1.0f;
     for (int i = 0; i < 10; i++) pops[i].life = 0;
     for (int i = 0; i < 48; i++) bullets[i].on = false;
+    boxFireAcc = 0;
+    boxShotFlash = 0.0f;
     g_state = 1;
 }
 
@@ -616,6 +671,43 @@ int main(void) {
             if (g_state == 1) {
                 float step = SPEED * dt;
                 g_dist += step;
+
+                // Автоматическая стрельба отряда по ближайшему ящику.
+                Obj *targetBox = NULL;
+                for (int i = 0; i < nObjs; i++) {
+                    Obj &candidate = objs[i];
+                    if (candidate.type != 3 || candidate.done) continue;
+                    if (candidate.w < -180.0f || candidate.w > 680.0f) continue;
+                    if (!targetBox || candidate.w < targetBox->w) targetBox = &candidate;
+                }
+                if (targetBox) {
+                    boxFireAcc += dtUs;
+                    boxShotFlash = 0.0f;
+                    while (boxFireAcc >= 125000 && targetBox->hp > 0) {
+                        boxFireAcc -= 125000;
+                        int damage = imax(1, g_n / 5);
+                        targetBox->hp -= damage;
+                        boxShotFlash = 0.10f;
+                        float bs = proj(targetBox->w);
+                        boxShotX = 960;
+                        boxShotY = screenY(bs) - (int)(56 * bs);
+                        if (targetBox->hp <= 0) {
+                            targetBox->hp = 0;
+                            targetBox->done = true;
+                            g_n += targetBox->reward;
+                            if (g_n > 9999) g_n = 9999;
+                            char rewardText[16];
+                            snprintf(rewardText, sizeof(rewardText), "+%d", targetBox->reward);
+                            spawnPop(rewardText, 960 + (int)(g_lane * RW), CY - 190, green);
+                            boxShotFlash = 0.0f;
+                            break;
+                        }
+                    }
+                } else {
+                    boxFireAcc = 0;
+                    boxShotFlash = 0.0f;
+                }
+                if (boxShotFlash > 0.0f) boxShotFlash -= dt;
                 for (int i = 0; i < nObjs; i++) {
                     Obj &o = objs[i];
                     o.w -= step;
@@ -626,6 +718,15 @@ int main(void) {
                             g_state = 2;
                             fightAcc = 0;
                         }
+                        continue;
+                    }
+                    if (o.type == 3) {
+                        if (o.w > 0.0f) continue;
+                        if (o.hp > 0) {
+                            o.w = 0.0f;
+                            continue;
+                        }
+                        o.done = true;
                         continue;
                     }
                     if (o.w > 0.0f) continue;
@@ -713,9 +814,19 @@ int main(void) {
                     drawGate(o.w, o.k2, o.v2, false);
                 } else if (o.type == 1) {
                     if (!o.done) drawZombieGroup(o.w, o.lane, o.count, frameID);
+                } else if (o.type == 3) {
+                    if (!o.done) drawCrate(o.w, o.hp, o.hpMax, frameID);
                 } else if (g_state != 3) {
                     drawBoss(o.w, frameID);
                 }
+            }
+
+            // Вспышка автоматической стрельбы по ящику.
+            if (g_state == 1 && boxShotFlash > 0.0f) {
+                int sx = 960 + (int)(g_lane * RW);
+                Color shot = {255, 225, 105};
+                rect(sx - 3, CY - 55, 6, 18, shot);
+                rect((sx + boxShotX) / 2 - 2, (CY - 55 + boxShotY) / 2 - 2, 4, 4, shot);
             }
 
             // пули и искры в боссе
