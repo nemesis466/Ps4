@@ -98,24 +98,39 @@ static void game3d_openPad() {
     if (game3d_padTried) return;
     game3d_padTried = true;
 
-    // Ported in the same order and with the same priority as the user's
-    // confirmed working PS4 project.
+    std::cout << "GAME3D PAD: begin initialization" << std::endl;
+
+    // Keep the initialization sequence from the user's known-working app,
+    // but stop safely if one stage reports an error.
     OrbisUserServiceInitializeParams up{};
     up.priority = ORBIS_KERNEL_PRIO_FIFO_LOWEST;
     int userServiceResult = sceUserServiceInitialize(&up);
+    std::cout << "GAME3D PAD: user service result=" << userServiceResult << std::endl;
+    if (userServiceResult < 0) {
+        std::cout << "GAME3D PAD: user service init failed; input disabled" << std::endl;
+        return;
+    }
 
     int32_t userId = 0;
     int userResult = sceUserServiceGetInitialUser(&userId);
+    std::cout << "GAME3D PAD: get initial user result=" << userResult
+              << " userId=" << userId << std::endl;
+    if (userResult < 0) {
+        std::cout << "GAME3D PAD: no initial user; input disabled" << std::endl;
+        return;
+    }
 
     int padInitResult = scePadInit();
-    if (userResult >= 0)
-        game3d_pad = scePadOpen(userId, 0, 0, nullptr);
+    std::cout << "GAME3D PAD: pad init result=" << padInitResult << std::endl;
+    if (padInitResult < 0) {
+        std::cout << "GAME3D PAD: pad init failed; input disabled" << std::endl;
+        return;
+    }
 
-    std::cout << "GAME3D: userService=" << userServiceResult
-              << " userResult=" << userResult
-              << " padInit=" << padInitResult
-              << " userId=" << userId
-              << " pad=" << game3d_pad << std::endl;
+    game3d_pad = scePadOpen(userId, 0, 0, nullptr);
+    std::cout << "GAME3D PAD: open handle=" << game3d_pad << std::endl;
+    if (game3d_pad < 0)
+        std::cout << "GAME3D PAD: controller not available; input disabled" << std::endl;
 }
 static void game3d_transform(float* out, float x, float y, float z,
                              float sx, float sy, float sz, float angle) {
@@ -308,7 +323,7 @@ static void game3d_updateInput() {
 
     // Match the confirmed working project's read/edge-detection pattern.
     OrbisPadData d{};
-    bool readOk = (scePadReadState(game3d_pad, &d) == 0);
+    bool readOk = (scePadRead(game3d_pad, &d, 1) == 0);
     unsigned int buttons = readOk ? d.buttons : 0;
 
     bool cross = (buttons & ORBIS_PAD_BUTTON_CROSS) != 0;
@@ -586,7 +601,6 @@ static void game3d_frame() {
     }
 
     if (!modelSetup) {
-        game3d_openPad();
         game3d_reset();
         game3d_state = 0; // show main menu after initialization
         game3d_menuSelection = 0;
