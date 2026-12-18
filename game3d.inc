@@ -86,24 +86,10 @@ static void game3d_reset() {
 }
 
 static void game3d_openPad() {
-    if (game3d_padTried) return;
+    // Diagnostic build: skip pad/user-service startup entirely.
+    // The verified Piglet viewer does not need these services.
     game3d_padTried = true;
-
-    // Match the initialization pattern used by the original working PS4 app.
-    OrbisUserServiceInitializeParams params{};
-    params.priority = ORBIS_KERNEL_PRIO_FIFO_LOWEST;
-    int serviceResult = sceUserServiceInitialize(&params);
-    int padInitResult = scePadInit();
-
-    int32_t userId = 0;
-    int userResult = sceUserServiceGetInitialUser(&userId);
-    if (userResult >= 0)
-        game3d_pad = scePadOpen(userId, 0, 0, nullptr);
-
-    std::cout << "GAME3D: userService=" << serviceResult
-              << " padInit=" << padInitResult
-              << " user=" << userResult
-              << " handle=" << game3d_pad << std::endl;
+    game3d_pad = -1;
 }
 
 static void game3d_transform(float* out, float x, float y, float z,
@@ -292,6 +278,7 @@ static void game3d_updateBullets() {
 }
 
 static void game3d_updateInput() {
+    // Diagnostic build: controller input is disabled until startup is verified.
     if (game3d_pad < 0) return;
     OrbisPadData pad{};
     if (scePadReadState(game3d_pad, &pad) < 0 || !pad.connected) return;
