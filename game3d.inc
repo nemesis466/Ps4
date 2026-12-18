@@ -1,5 +1,6 @@
-// 3D gameplay prototype for PS4 Piglet/OpenGL ES 2.0.
-// Model order is resolved by name so adding assets does not break the scene.
+// Playable 3D zombie squad game for PS4 Piglet / OpenGL ES 2.0.
+// The renderer and model loader below are kept compatible with the known-good
+// Piglet viewer build. Existing assets: Soldier, Boss, box, AssaultRifle_01.
 
 static int game3d_model(const char* name) {
     for (int i = 0; i < MODEL_COUNT; ++i)
@@ -7,27 +8,102 @@ static int game3d_model(const char* name) {
     return -1;
 }
 
+struct Game3dEnemy {
+    bool active;
+    bool boss;
+    float x;
+    float z;
+    int hp;
+    int maxHp;
+};
+
+struct Game3dBullet {
+    bool active;
+    bool toCrate;
+    int target;
+    int life;
+    float x;
+    float z;
+    float startX;
+    float startZ;
+    float targetX;
+    float targetZ;
+};
+
 static int game3d_pad = -1;
 static bool game3d_padTried = false;
+static bool game3d_prevCross = false;
+static bool game3d_prevSquare = false;
+static int game3d_state = 1; // 1 = playing, 2 = paused, 3 = game over
+
 static int game3d_soldiers = 5;
-static int game3d_crateHp = 5;
-static int game3d_crateLevel = 0;
-static int game3d_health = 5;
+static int game3d_lives = 3;
+static int game3d_weaponLevel = 1;
+static int game3d_level = 1;
 static int game3d_score = 0;
+static int game3d_kills = 0;
+static int game3d_waveSpawned = 0;
+static int game3d_spawnTimer = 0;
+static int game3d_fireTimer = 0;
+static int game3d_crateHp = 5;
+static int game3d_crateMaxHp = 5;
+static int game3d_crateRespawn = 0;
+static bool game3d_crateActive = true;
+static float game3d_crateX = 0.0f;
+static float game3d_crateZ = -7.0f;
 static float game3d_lane = 0.0f;
-static float game3d_enemyX = 0.0f;
-static float game3d_enemyZ = -7.0f;
 static int game3d_frameNo = 0;
+static int game3d_shotIndex = 0;
+static bool game3d_bossSpawned = false;
+static bool game3d_bossDefeated = false;
+static Game3dEnemy game3d_enemies[12]{};
+static Game3dBullet game3d_bullets[32]{};
+
+static void game3d_reset() {
+    game3d_state = 1;
+    game3d_soldiers = 5;
+    game3d_lives = 3;
+    game3d_weaponLevel = 1;
+    game3d_level = 1;
+    game3d_score = 0;
+    game3d_kills = 0;
+    game3d_waveSpawned = 0;
+    game3d_spawnTimer = 0;
+    game3d_fireTimer = 0;
+    game3d_crateHp = 5;
+    game3d_crateMaxHp = 5;
+    game3d_crateRespawn = 0;
+    game3d_crateActive = true;
+    game3d_crateX = 0.0f;
+    game3d_crateZ = -7.0f;
+    game3d_lane = 0.0f;
+    game3d_frameNo = 0;
+    game3d_shotIndex = 0;
+    game3d_bossSpawned = false;
+    game3d_bossDefeated = false;
+    for (int i = 0; i < 12; ++i) game3d_enemies[i].active = false;
+    for (int i = 0; i < 32; ++i) game3d_bullets[i].active = false;
+}
 
 static void game3d_openPad() {
     if (game3d_padTried) return;
     game3d_padTried = true;
-    sceUserServiceInitialize(nullptr);
-    scePadInit();
+
+    // Match the initialization pattern used by the original working PS4 app.
+    OrbisUserServiceInitializeParams params{};
+    params.priority = ORBIS_KERNEL_PRIO_FIFO_LOWEST;
+    int serviceResult = sceUserServiceInitialize(&params);
+    int padInitResult = scePadInit();
+
     int32_t userId = 0;
-    if (sceUserServiceGetInitialUser(&userId) >= 0)
-        game3d_pad = scePadOpen(userId, ORBIS_PAD_PORT_TYPE_STANDARD, 0, nullptr);
-    std::cout << "GAME3D: DualShock handle=" << game3d_pad << std::endl;
+    int userResult = sceUserServiceGetInitialUser(&userId);
+    if (userResult >= 0)
+        game3d_pad = scePadOpen(userId, 0, 0, nullptr);
+
+    std::cout << "GAME3D: userService=" << serviceResult
+              << " padInit=" << padInitResult
+              << " user=" << userResult
+              << " handle=" << game3d_pad << std::endl;
 }
 
 static void game3d_transform(float* out, float x, float y, float z,
@@ -42,15 +118,381 @@ static void game3d_transform(float* out, float x, float y, float z,
 }
 
 static void game3d_draw(int model, const float* pv, float x, float y, float z,
-                        float sx, float sy, float sz, float angle) {
+                        float sx, float sy, float sz, float angle,
+                        float lr = 0.35f, float lg = 0.72f, float lb = 0.62f) {
     if (model < 0 || model >= MODEL_COUNT) return;
     float M[16], MVP[16], N[16];
     game3d_transform(M, x, y, z, sx, sy, sz, angle);
     m4_mul(MVP, pv, M);
     m4_rotY(N, angle);
-    float light[3] = {0.35f, 0.72f, 0.62f};
+    float light[3] = {lr, lg, lb};
     glUniform3fv(v_light, 1, light);
     v_drawModel(model, MVP, N);
+}
+
+static int game3d_activeEnemies() {
+    int n = 0;
+    for (int i = 0; i < 12; ++i)
+        if (game3d_enemies[i].active) ++n;
+    return n;
+}
+
+static bool game3d_spawnEnemy(bool boss) {
+    for (int i = 0; i < 12; ++i) {
+        if (game3d_enemies[i].active) continue;
+        Game3dEnemy& e = game3d_enemies[i];
+        e.active = true;
+        e.boss = boss;
+        if (boss) {
+            e.x = 0.0f;
+            e.z = -12.0f;
+            e.hp = 24 + game3d_level * 7;
+        } else {
+            e.x = ((game3d_waveSpawned % 3) - 1) * 2.1f;
+            e.z = -11.0f - (game3d_waveSpawned % 2) * 1.4f;
+            e.hp = 2 + game3d_level / 3;
+        }
+        e.maxHp = e.hp;
+        return true;
+    }
+    return false;
+}
+
+static void game3d_nextLevel() {
+    ++game3d_level;
+    if (game3d_level > 99) game3d_level = 99;
+    game3d_waveSpawned = 0;
+    game3d_spawnTimer = 0;
+    game3d_bossSpawned = false;
+    game3d_bossDefeated = false;
+    game3d_crateMaxHp = 4 + game3d_level / 2;
+    if (game3d_crateMaxHp > 20) game3d_crateMaxHp = 20;
+}
+
+static int game3d_findTarget() {
+    int best = -1;
+    float bestDistance = 100000.0f;
+    for (int i = 0; i < 12; ++i) {
+        const Game3dEnemy& e = game3d_enemies[i];
+        if (!e.active) continue;
+        float dx = e.x - game3d_lane;
+        float d = dx * dx * 1.8f + (e.z + 2.0f) * (e.z + 2.0f) * 0.12f;
+        if (d < bestDistance) {
+            bestDistance = d;
+            best = i;
+        }
+    }
+    return best;
+}
+
+static void game3d_damageCrate() {
+    if (!game3d_crateActive) return;
+    int damage = 1 + game3d_weaponLevel / 3;
+    game3d_crateHp -= damage;
+    if (game3d_crateHp <= 0) {
+        game3d_crateActive = false;
+        game3d_crateRespawn = 0;
+        game3d_score += 150;
+        game3d_soldiers += 2;
+        if (game3d_soldiers > 30) game3d_soldiers = 30;
+        if (game3d_weaponLevel < 5) ++game3d_weaponLevel;
+        std::cout << "GAME3D: crate reward; squad=" << game3d_soldiers
+                  << " weapon=" << game3d_weaponLevel
+                  << " score=" << game3d_score << std::endl;
+    }
+}
+
+static void game3d_damageEnemy(int index) {
+    if (index < 0 || index >= 12) return;
+    Game3dEnemy& e = game3d_enemies[index];
+    if (!e.active) return;
+    e.hp -= 1 + game3d_weaponLevel / 3;
+    if (e.hp > 0) return;
+
+    e.active = false;
+    if (e.boss) {
+        game3d_score += 500;
+        game3d_bossDefeated = true;
+        std::cout << "GAME3D: boss defeated" << std::endl;
+    } else {
+        game3d_score += 50;
+        ++game3d_kills;
+        if (game3d_kills % 4 == 0 && game3d_soldiers < 30)
+            ++game3d_soldiers;
+    }
+}
+
+static void game3d_fire() {
+    int target = game3d_findTarget();
+    bool toCrate = (target < 0 && game3d_crateActive);
+    if (target < 0 && !toCrate) return;
+
+    int shots = 1 + game3d_soldiers / 9;
+    if (shots > 4) shots = 4;
+    for (int shot = 0; shot < shots; ++shot) {
+        int slot = -1;
+        for (int i = 0; i < 32; ++i) {
+            if (!game3d_bullets[i].active) { slot = i; break; }
+        }
+        if (slot < 0) break;
+
+        int soldier = game3d_shotIndex++ % game3d_soldiers;
+        int row = soldier / 5;
+        int col = soldier % 5;
+        float sx = game3d_lane + ((float)col - 2.0f) * 0.62f;
+        float sz = 3.4f + row * 0.72f;
+
+        float tx = game3d_crateX;
+        float tz = game3d_crateZ;
+        if (target >= 0) {
+            tx = game3d_enemies[target].x;
+            tz = game3d_enemies[target].z;
+        }
+
+        Game3dBullet& b = game3d_bullets[slot];
+        b.active = true;
+        b.toCrate = toCrate;
+        b.target = target;
+        b.life = 18;
+        b.x = sx;
+        b.z = sz;
+        b.startX = sx;
+        b.startZ = sz;
+        b.targetX = tx;
+        b.targetZ = tz;
+    }
+}
+
+static void game3d_updateBullets() {
+    for (int i = 0; i < 32; ++i) {
+        Game3dBullet& b = game3d_bullets[i];
+        if (!b.active) continue;
+
+        --b.life;
+        float t = 1.0f - (float)b.life / 18.0f;
+        float tx = b.targetX;
+        float tz = b.targetZ;
+        if (b.target >= 0 && b.target < 12 && game3d_enemies[b.target].active) {
+            tx = game3d_enemies[b.target].x;
+            tz = game3d_enemies[b.target].z;
+        } else if (b.toCrate && game3d_crateActive) {
+            tx = game3d_crateX;
+            tz = game3d_crateZ;
+        }
+        b.x = b.startX + (tx - b.startX) * t;
+        b.z = b.startZ + (tz - b.startZ) * t;
+
+        if (b.life <= 0) {
+            if (b.target >= 0) game3d_damageEnemy(b.target);
+            else if (b.toCrate) game3d_damageCrate();
+            b.active = false;
+        }
+    }
+}
+
+static void game3d_updateInput() {
+    if (game3d_pad < 0) return;
+    OrbisPadData pad{};
+    if (scePadReadState(game3d_pad, &pad) < 0 || !pad.connected) return;
+
+    float axis = ((int)pad.leftStick.x - 128) / 127.0f;
+    if (axis > -0.12f && axis < 0.12f) axis = 0.0f;
+    game3d_lane += axis * 0.075f;
+    if (game3d_lane < -3.2f) game3d_lane = -3.2f;
+    if (game3d_lane > 3.2f) game3d_lane = 3.2f;
+
+    bool cross = (pad.buttons & ORBIS_PAD_BUTTON_CROSS) != 0;
+    bool square = (pad.buttons & ORBIS_PAD_BUTTON_SQUARE) != 0;
+    bool crossPressed = cross && !game3d_prevCross;
+    bool squarePressed = square && !game3d_prevSquare;
+    game3d_prevCross = cross;
+    game3d_prevSquare = square;
+
+    if (squarePressed || (crossPressed && game3d_state == 3)) {
+        game3d_reset();
+    } else if (crossPressed) {
+        if (game3d_state == 1) game3d_state = 2;
+        else if (game3d_state == 2) game3d_state = 1;
+    }
+}
+
+static void game3d_update() {
+    if (game3d_state != 1) return;
+
+    ++game3d_frameNo;
+
+    // Normal waves contain eight enemies. Every third level ends with a boss.
+    ++game3d_spawnTimer;
+    if (game3d_level % 3 == 0) {
+        if (!game3d_bossSpawned && game3d_spawnTimer >= 90) {
+            if (game3d_spawnEnemy(true)) game3d_bossSpawned = true;
+        }
+        if (game3d_bossDefeated) game3d_nextLevel();
+    } else {
+        int interval = 86 - game3d_level * 2;
+        if (interval < 42) interval = 42;
+        if (game3d_waveSpawned < 8 && game3d_spawnTimer >= interval) {
+            if (game3d_spawnEnemy(false)) {
+                ++game3d_waveSpawned;
+                game3d_spawnTimer = 0;
+            }
+        }
+        if (game3d_waveSpawned >= 8 && game3d_activeEnemies() == 0)
+            game3d_nextLevel();
+    }
+
+    for (int i = 0; i < 12; ++i) {
+        Game3dEnemy& e = game3d_enemies[i];
+        if (!e.active) continue;
+        float speed = e.boss ? 0.0090f : (0.014f + game3d_level * 0.00035f);
+        e.z += speed;
+        if (e.z > 2.8f) {
+            e.active = false;
+            game3d_lives -= e.boss ? 2 : 1;
+            game3d_soldiers -= e.boss ? 2 : 1;
+        }
+    }
+
+    if (game3d_crateActive) {
+        game3d_crateZ += 0.009f;
+        if (game3d_crateZ > 2.5f) {
+            game3d_crateActive = false;
+            game3d_crateRespawn = 0;
+            game3d_soldiers -= 2;
+        }
+    } else {
+        ++game3d_crateRespawn;
+        if (game3d_crateRespawn >= 150) {
+            game3d_crateActive = true;
+            game3d_crateZ = -12.0f;
+            game3d_crateX = ((game3d_level + game3d_weaponLevel) % 3 - 1) * 2.1f;
+            game3d_crateMaxHp = 4 + game3d_level / 2;
+            if (game3d_crateMaxHp > 20) game3d_crateMaxHp = 20;
+            game3d_crateHp = game3d_crateMaxHp;
+        }
+    }
+
+    if (game3d_fireTimer > 0) --game3d_fireTimer;
+    if (game3d_fireTimer == 0) {
+        game3d_fire();
+        int rate = 28 - game3d_weaponLevel * 3 - game3d_soldiers / 6;
+        if (rate < 8) rate = 8;
+        game3d_fireTimer = rate;
+    }
+
+    game3d_updateBullets();
+
+    if (game3d_soldiers < 0) game3d_soldiers = 0;
+    if (game3d_lives <= 0 || game3d_soldiers <= 0) {
+        game3d_lives = 0;
+        game3d_soldiers = 0;
+        game3d_state = 3;
+        std::cout << "GAME3D: game over; score=" << game3d_score
+                  << " level=" << game3d_level << std::endl;
+    }
+}
+
+static void game3d_uiRect(int x, int y, int w, int h,
+                          float r, float g, float b) {
+    if (w <= 0 || h <= 0) return;
+    glScissor(x, 1080 - y - h, w, h);
+    glClearColor(r, g, b, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+}
+
+static void game3d_uiDigit(int value, int x, int y, int s,
+                           float r, float g, float b) {
+    static const unsigned char masks[10] = {
+        0x3f, 0x06, 0x5b, 0x4f, 0x66,
+        0x6d, 0x7d, 0x07, 0x7f, 0x6f
+    };
+    if (value < 0 || value > 9) value = 0;
+    unsigned char m = masks[value];
+    if (m & 0x01) game3d_uiRect(x + 2*s, y,     3*s, s, r,g,b);
+    if (m & 0x02) game3d_uiRect(x + 5*s, y + s, s, 3*s, r,g,b);
+    if (m & 0x04) game3d_uiRect(x + 5*s, y + 5*s, s, 3*s, r,g,b);
+    if (m & 0x08) game3d_uiRect(x + 2*s, y + 8*s, 3*s, s, r,g,b);
+    if (m & 0x10) game3d_uiRect(x,       y + 5*s, s, 3*s, r,g,b);
+    if (m & 0x20) game3d_uiRect(x,       y + s, s, 3*s, r,g,b);
+    if (m & 0x40) game3d_uiRect(x + 2*s, y + 4*s, 3*s, s, r,g,b);
+}
+
+static void game3d_uiNumber(int value, int digits, int x, int y, int s,
+                            float r, float g, float b) {
+    if (value < 0) value = 0;
+    int div = 1;
+    for (int i = 1; i < digits; ++i) div *= 10;
+    for (int i = 0; i < digits; ++i) {
+        int digit = (value / div) % 10;
+        game3d_uiDigit(digit, x + i * 8 * s, y, s, r, g, b);
+        if (div > 1) div /= 10;
+    }
+}
+
+static void game3d_drawHud() {
+    glDisable(GL_DEPTH_TEST);
+    glEnable(GL_SCISSOR_TEST);
+
+    // Three compact color-coded counters: squad, level and score.
+    game3d_uiRect(22, 18, 164, 78, 0.035f, 0.075f, 0.14f);
+    game3d_uiRect(194, 18, 150, 78, 0.10f, 0.075f, 0.025f);
+    game3d_uiRect(352, 18, 270, 78, 0.025f, 0.11f, 0.075f);
+    game3d_uiRect(34, 30, 8, 52, 0.12f, 0.48f, 1.0f);
+    game3d_uiRect(206, 30, 8, 52, 1.0f, 0.68f, 0.12f);
+    game3d_uiRect(364, 30, 8, 52, 0.12f, 0.95f, 0.48f);
+
+    game3d_uiNumber(game3d_soldiers, 2, 60, 38, 5, 0.55f, 0.78f, 1.0f);
+    game3d_uiNumber(game3d_level, 2, 240, 38, 5, 1.0f, 0.80f, 0.28f);
+    game3d_uiNumber(game3d_score % 10000, 4, 390, 38, 4, 0.35f, 1.0f, 0.66f);
+
+    // Wave progress and remaining lives.
+    game3d_uiRect(22, 108, 600, 14, 0.035f, 0.075f, 0.12f);
+    float progress = (game3d_level % 3 == 0)
+        ? (game3d_bossSpawned ? 0.72f : 0.18f)
+        : (float)game3d_waveSpawned / 8.0f;
+    if (progress < 0.0f) progress = 0.0f;
+    if (progress > 1.0f) progress = 1.0f;
+    game3d_uiRect(26, 112, (int)(592.0f * progress), 6,
+                  0.95f, 0.62f, 0.16f);
+
+    game3d_uiRect(22, 132, 150, 12, 0.035f, 0.075f, 0.12f);
+    for (int i = 0; i < game3d_lives; ++i)
+        game3d_uiRect(28 + i * 44, 135, 34, 6, 0.18f, 0.92f, 0.42f);
+
+    if (game3d_level % 3 == 0 && game3d_bossSpawned) {
+        int bossHp = 0, bossMax = 1;
+        for (int i = 0; i < 12; ++i) {
+            if (game3d_enemies[i].active && game3d_enemies[i].boss) {
+                bossHp = game3d_enemies[i].hp;
+                bossMax = game3d_enemies[i].maxHp;
+                break;
+            }
+        }
+        game3d_uiRect(680, 32, 560, 22, 0.15f, 0.025f, 0.035f);
+        if (bossHp > 0)
+            game3d_uiRect(684, 36, (int)(552.0f * bossHp / bossMax), 14,
+                          0.95f, 0.14f, 0.12f);
+    }
+
+    if (game3d_state == 2 || game3d_state == 3) {
+        game3d_uiRect(690, 390, 540, 230, 0.015f, 0.025f, 0.055f);
+        game3d_uiRect(704, 404, 512, 202, 
+                      game3d_state == 3 ? 0.24f : 0.12f,
+                      game3d_state == 3 ? 0.025f : 0.10f,
+                      game3d_state == 3 ? 0.035f : 0.20f);
+        // Pause symbol or restart marker.
+        if (game3d_state == 2) {
+            game3d_uiRect(875, 458, 42, 100, 0.9f, 0.92f, 1.0f);
+            game3d_uiRect(1003, 458, 42, 100, 0.9f, 0.92f, 1.0f);
+        } else {
+            game3d_uiNumber(game3d_score % 10000, 4, 820, 470, 7,
+                            1.0f, 0.78f, 0.24f);
+        }
+    }
+
+    glDisable(GL_SCISSOR_TEST);
+    glClearColor(18.0f / 255.0f, 28.0f / 255.0f, 42.0f / 255.0f, 1.0f);
+    glEnable(GL_DEPTH_TEST);
 }
 
 static void game3d_frame() {
@@ -63,41 +505,26 @@ static void game3d_frame() {
         glClearColor(0.10f, 0.02f, 0.03f, 1.0f);
         return;
     }
+
     if (!modelSetup) {
         game3d_openPad();
+        game3d_reset();
         modelSetup = true;
         std::cout << "GAME3D: models=" << MODEL_COUNT
                   << " Soldier=" << game3d_model("Soldier")
                   << " Boss=" << game3d_model("Boss")
                   << " box=" << game3d_model("box")
-                  << " rifle=" << game3d_model("AssaultRifle_01") << std::endl;
+                  << " rifle=" << game3d_model("AssaultRifle_01")
+                  << std::endl;
     }
+
+    game3d_updateInput();
+    game3d_update();
 
     const int soldierModel = game3d_model("Soldier");
     const int enemyModel = game3d_model("Boss");
     const int crateModel = game3d_model("box");
     const int rifleModel = game3d_model("AssaultRifle_01");
-
-    ++game3d_frameNo;
-    if (game3d_pad >= 0) {
-        OrbisPadData pad{};
-        if (scePadReadState(game3d_pad, &pad) >= 0 && pad.connected) {
-            float axis = ((int)pad.leftStick.x - 128) / 127.0f;
-            if (axis > -0.12f && axis < 0.12f) axis = 0.0f;
-            game3d_lane += axis * 0.075f;
-            if (game3d_lane < -3.2f) game3d_lane = -3.2f;
-            if (game3d_lane >  3.2f) game3d_lane =  3.2f;
-            if ((pad.buttons & ORBIS_PAD_BUTTON_SQUARE) && game3d_frameNo % 15 == 0) {
-                game3d_soldiers = 5;
-                game3d_crateHp = 5;
-                game3d_crateLevel = 0;
-                game3d_health = 5;
-                game3d_score = 0;
-                game3d_lane = 0.0f;
-                game3d_enemyZ = -7.0f;
-            }
-        }
-    }
 
     float P[16], CamRot[16], CamPos[16], V[16], PV[16];
     m4_perspective(P, 0.92f, 1920.0f / 1080.0f, 0.35f, 70.0f);
@@ -117,62 +544,60 @@ static void game3d_frame() {
     glEnableVertexAttribArray(v_aUv);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
-    // Ground strip uses the supplied box mesh, flattened into a wide platform.
-    game3d_draw(crateModel, PV, 0.0f, -0.42f, -1.0f, 5.2f, 0.10f, 11.5f, 0.0f);
+    // Ground and lane guides.
+    game3d_draw(crateModel, PV, 0.0f, -0.42f, -1.0f,
+                5.2f, 0.10f, 11.5f, 0.0f);
+    for (int lane = -1; lane <= 1; ++lane)
+        game3d_draw(crateModel, PV, (float)lane * 2.1f, -0.30f, -2.0f,
+                    0.035f, 0.012f, 8.8f, 0.0f,
+                    0.55f, 0.62f, 0.72f);
 
-    float crateX = ((game3d_crateLevel % 3) - 1) * 1.75f;
-    if (game3d_crateHp > 0) {
-        game3d_draw(crateModel, PV, crateX, 0.62f, -1.5f, 0.62f, 0.62f, 0.62f, 0.0f);
-        float travel = (game3d_frameNo % 18) / 18.0f;
-        game3d_draw(rifleModel, PV,
-                    game3d_lane + (crateX - game3d_lane) * travel,
-                    0.72f, 3.0f - travel * 4.0f,
-                    0.035f, 0.035f, 0.035f, 1.5707963f);
-        if (game3d_frameNo % 18 == 0) {
-            --game3d_crateHp;
-            if (game3d_crateHp <= 0) {
-                game3d_score += 100;
-                game3d_soldiers += 2;
-                if (game3d_soldiers > 18) game3d_soldiers = 18;
-                ++game3d_crateLevel;
-                game3d_crateHp = 4 + game3d_crateLevel * 2;
-                std::cout << "GAME3D: crate destroyed; squad=" << game3d_soldiers
-                          << " score=" << game3d_score << std::endl;
-            }
-        }
+    // Reward crate.
+    if (game3d_crateActive) {
+        float pulse = 0.04f * sinf((float)game3d_frameNo * 0.08f);
+        game3d_draw(crateModel, PV, game3d_crateX, 0.62f, game3d_crateZ,
+                    0.62f + pulse, 0.62f + pulse, 0.62f + pulse,
+                    0.0f, 0.92f, 0.72f, 0.28f);
     }
 
+    // Player squad with rifles.
     for (int i = 0; i < game3d_soldiers; ++i) {
         int row = i / 5;
         int col = i % 5;
-        float x = game3d_lane + ((float)col - 2.0f) * 0.72f;
-        float z = 4.0f + row * 0.92f;
-        game3d_draw(soldierModel, PV, x, 0.0f, z, 0.48f, 0.48f, 0.48f, 3.1415926f);
+        float x = game3d_lane + ((float)col - 2.0f) * 0.62f;
+        float z = 3.6f + row * 0.72f;
+        game3d_draw(soldierModel, PV, x, 0.0f, z,
+                    0.48f, 0.48f, 0.48f, 3.1415926f);
         game3d_draw(rifleModel, PV, x + 0.22f, 0.42f, z - 0.28f,
-                    0.105f, 0.105f, 0.105f, 1.5707963f);
+                    0.105f, 0.105f, 0.105f, 1.5707963f,
+                    0.55f, 0.65f, 0.82f);
     }
 
-    game3d_enemyZ += 0.008f;
-    if (game3d_enemyZ > 3.0f) {
-        game3d_enemyZ = -8.5f;
-        --game3d_health;
-        std::cout << "GAME3D: enemy reached squad; health=" << game3d_health << std::endl;
-        if (game3d_health <= 0) {
-            game3d_health = 5;
-            game3d_score = 0;
-            game3d_soldiers = 5;
-            game3d_crateLevel = 0;
-            game3d_crateHp = 5;
-        }
+    // Zombies and boss.
+    for (int i = 0; i < 12; ++i) {
+        const Game3dEnemy& e = game3d_enemies[i];
+        if (!e.active) continue;
+        float sway = sinf((float)game3d_frameNo * 0.045f + (float)i) * 0.06f;
+        float scale = e.boss ? 0.92f : 0.52f;
+        game3d_draw(enemyModel, PV, e.x, 0.0f, e.z,
+                    scale, scale, scale, sway,
+                    e.boss ? 0.85f : 0.68f,
+                    e.boss ? 0.30f : 0.58f,
+                    e.boss ? 0.24f : 0.48f);
     }
-    // Three instances of the supplied boss mesh form the first zombie wave.
-    for (int enemy = 0; enemy < 3; ++enemy) {
-        float laneX = ((float)enemy - 1.0f) * 2.0f;
-        float z = game3d_enemyZ - (float)enemy * 3.2f;
-        game3d_draw(enemyModel, PV, laneX, 0.0f, z,
-                    0.52f, 0.52f, 0.52f, 0.0f);
+
+    // Flying projectiles.
+    for (int i = 0; i < 32; ++i) {
+        const Game3dBullet& b = game3d_bullets[i];
+        if (!b.active) continue;
+        game3d_draw(rifleModel, PV, b.x, 0.58f, b.z,
+                    0.028f, 0.028f, 0.028f, 1.5707963f,
+                    1.0f, 0.82f, 0.28f);
     }
+
+    game3d_drawHud();
 
     if (game3d_frameNo == 1)
-        std::cout << "GAME3D: 3D battlefield started. Left stick moves squad; SQUARE resets." << std::endl;
+        std::cout << "GAME3D: started. Left stick moves; CROSS pauses/resumes; SQUARE resets."
+                  << std::endl;
 }
