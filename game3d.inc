@@ -165,8 +165,13 @@ static void game3d_frame() {
             game3d_crateHp = 5;
         }
     }
-    game3d_draw(enemyModel, PV, game3d_enemyX, 0.0f, game3d_enemyZ,
-                0.62f, 0.62f, 0.62f, 0.0f);
+    // Three instances of the supplied boss mesh form the first zombie wave.
+    for (int enemy = 0; enemy < 3; ++enemy) {
+        float laneX = ((float)enemy - 1.0f) * 2.0f;
+        float z = game3d_enemyZ - (float)enemy * 3.2f;
+        game3d_draw(enemyModel, PV, laneX, 0.0f, z,
+                    0.52f, 0.52f, 0.52f, 0.0f);
+    }
 
     if (game3d_frameNo == 1)
         std::cout << "GAME3D: 3D battlefield started. Left stick moves squad; SQUARE resets." << std::endl;

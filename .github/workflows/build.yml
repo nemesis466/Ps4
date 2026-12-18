@@ -1,5 +1,8 @@
 name: build-pkg
 on:
+  push:
+    branches:
+      - feature/zombie-box-gameplay
   workflow_dispatch:
     inputs:
       target:
@@ -40,7 +43,7 @@ jobs:
       - name: Inject 3D viewer and gameplay
         run: |
           python3 - <<'PY'
-          target = "${{ inputs.target }}"
+          target = "${{ inputs.target || 'game' }}"
           p = "app/piglet/PigletApplication.cpp"
           s = open(p).read()
           add_headers = '#include <math.h>\n#include <orbis/Pad.h>\n#include <orbis/UserService.h>\n'
@@ -76,7 +79,7 @@ jobs:
           ls -la app/sce_module app/sce_sys/about
       - name: Unique ID
         run: |
-          if [ "${{ inputs.target }}" = "piglet" ]; then
+          if [ "${{ inputs.target || 'game' }}" = "piglet" ]; then
             NEW_TITLE="3D Asset Viewer"; NEW_ID="CLAD00001"; NEW_LABEL="ANTROPHICAPI0002"
           else
             NEW_TITLE="Zombie 3D"; NEW_ID="ZMB3D0001"; NEW_LABEL="ZOMBIE3DGAME0001"
