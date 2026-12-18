@@ -46,7 +46,7 @@ jobs:
           target = "${{ inputs.target || 'game' }}"
           p = "app/piglet/PigletApplication.cpp"
           s = open(p).read()
-          add_headers = '#include <math.h>\n#include <orbis/Pad.h>\n#include <orbis/UserService.h>\n'
+          add_headers = '#include <math.h>\n#include <orbis/libkernel.h>\n#include <orbis/Pad.h>\n#include <orbis/UserService.h>\n'
           first = '#include "PigletApplication.hpp"'
           assert first in s
           s = s.replace(first, first + '\n' + add_headers, 1)
