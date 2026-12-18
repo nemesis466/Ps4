@@ -579,6 +579,8 @@ static void game3d_frame() {
     if (!modelSetup) {
         game3d_openPad();
         game3d_reset();
+        game3d_state = 0; // show main menu after initialization
+        game3d_menuSelection = 0;
         modelSetup = true;
         std::cout << "GAME3D: models=" << MODEL_COUNT
                   << " Soldier=" << game3d_model("Soldier")
@@ -597,7 +599,7 @@ static void game3d_frame() {
     const int rifleModel = game3d_model("AssaultRifle_01");
 
     float P[16], CamRot[16], CamPos[16], V[16], PV[16];
-    m4_perspective(P, 0.92f, 1920.0f / 1080.0f, 0.35f, 70.0f);
+    m4_perspective(P, game3d_cameraMode ? 0.92f : 1.12f, 1920.0f / 1080.0f, 0.35f, 70.0f);
     m4_rotX(CamRot, 0.52f); // camera pitched down toward the playfield
     m4_translate(CamPos, 0.0f, -6.2f, -15.0f);
     m4_mul(V, CamRot, CamPos);
