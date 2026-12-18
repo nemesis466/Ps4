@@ -332,7 +332,7 @@ static void game3d_update() {
     for (int i = 0; i < 12; ++i) {
         Game3dEnemy& e = game3d_enemies[i];
         if (!e.active) continue;
-        float speed = e.boss ? 0.0090f : (0.014f + game3d_level * 0.00035f);
+        float speed = e.boss ? 0.026f : (0.038f + game3d_level * 0.00055f);
         e.z += speed;
         if (e.z > 2.8f) {
             e.active = false;
@@ -343,7 +343,7 @@ static void game3d_update() {
     }
 
     if (game3d_crateActive) {
-        game3d_crateZ += 0.009f;
+        game3d_crateZ += 0.026f;
         if (game3d_crateZ > 2.5f) {
             game3d_crateActive = false;
             game3d_crateRespawn = 0;
@@ -566,9 +566,11 @@ static void game3d_frame() {
     for (int i = 0; i < 12; ++i) {
         const Game3dEnemy& e = game3d_enemies[i];
         if (!e.active) continue;
-        float sway = sinf((float)game3d_frameNo * 0.045f + (float)i) * 0.06f;
+        float phase = (float)game3d_frameNo * 0.075f + (float)i;
+        float sway = sinf(phase) * 0.16f;
+        float bob = sinf(phase * 1.7f) * (e.boss ? 0.10f : 0.055f);
         float scale = e.boss ? 0.92f : 0.52f;
-        game3d_draw(enemyModel, PV, e.x, 0.0f, e.z,
+        game3d_draw(enemyModel, PV, e.x, bob, e.z,
                     scale, scale, scale, sway,
                     e.boss ? 0.85f : 0.68f,
                     e.boss ? 0.30f : 0.58f,
